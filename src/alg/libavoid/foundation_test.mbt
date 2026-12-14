@@ -140,8 +140,10 @@ test "Libavoid server output parser reads LAYOUT blocks" {
 }
 
 ///|
-test "panic Libavoid server output parser reports ERROR blocks" {
-  ignore(libavoid_parse_server_output("ERROR\nfirst line\nsecond line\nDONE\n"))
+test "Libavoid server output parser reports ERROR blocks" {
+  @core_test.assert_raise(() => {
+    libavoid_parse_server_output("ERROR\nfirst line\nsecond line\nDONE\n")
+  })
 }
 
 ///|

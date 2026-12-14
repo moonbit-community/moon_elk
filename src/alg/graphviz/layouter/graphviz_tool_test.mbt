@@ -40,8 +40,10 @@ fn graphviz_tool_test_fake_process(
 }
 
 ///|
-test "panic GraphvizTool rejects invalid command" {
-  ignore(new_graphviz_tool(@transform.command_parse("invalid")))
+test "GraphvizTool rejects invalid command" {
+  @test.assert_raise(() => {
+    new_graphviz_tool(@transform.command_parse("invalid"))
+  })
 }
 
 ///|
@@ -131,7 +133,7 @@ test "GraphvizTool initialize assembles command line and graph stream" {
 }
 
 ///|
-test "panic GraphvizTool cleanup error raises GraphvizException message" {
+test "GraphvizTool cleanup error raises GraphvizException message" {
   graphviz_tool_reset_runtime_for_test()
   graphviz_tool_set_default_locations_for_test(["/usr/bin/"])
   graphviz_tool_set_executable_probe_for_test(path => path == "/usr/bin/dot")
@@ -151,7 +153,7 @@ test "panic GraphvizTool cleanup error raises GraphvizException message" {
   let tool = new_graphviz_tool(@transform.command_parse("dot"))
   tool.initialize()
   ignore(tool.output().read())
-  tool.cleanup(graphviz_cleanup_error())
+  @test.assert_raise(() => tool.cleanup(graphviz_cleanup_error()))
 }
 
 ///|

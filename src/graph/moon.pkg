@@ -4,3 +4,7 @@ import {
   "moonbitlang/core/random",
   "moonbitlang/core/string",
 }
+
+import {
+  "moonbitlang/core/test",
+} for "test"

@@ -87,6 +87,8 @@ test "self loop type handles duplicates and empty sets" {
 }
 
 ///|
-test "panic self loop type rejects undefined side" {
-  ignore(@runtime.self_loop_type_from_port_sides([sl_side_undefined()]))
+test "self loop type rejects undefined side" {
+  @test.assert_raise(() => {
+    @runtime.self_loop_type_from_port_sides([sl_side_undefined()])
+  })
 }

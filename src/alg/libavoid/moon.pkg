@@ -10,3 +10,7 @@ import {
 import {
   "moonbit-community/elk/alg/test",
 } for "test"
+
+import {
+  "moonbitlang/core/test" @core_test,
+} for "test"
