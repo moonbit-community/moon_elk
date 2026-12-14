@@ -12,3 +12,7 @@ import {
   "moonbit-community/elk/alg/layered/runtime/state",
   "moonbit-community/elk/alg/layered/processors/intermediate",
 }
+
+import {
+  "moonbitlang/core/test",
+} for "test"

@@ -9,3 +9,7 @@ import {
   "moonbit-community/elk/alg/graphviz/dot/transform",
   "moonbit-community/elk/engine",
 }
+
+import {
+  "moonbitlang/core/test",
+} for "test"

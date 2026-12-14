@@ -73,25 +73,25 @@ test "SpacingConfiguration testApplyTo" {
 }
 
 ///|
-test "panic SpacingConfiguration testSpacingWithNegativeFactor" {
-  ignore(
+test "SpacingConfiguration testSpacingWithNegativeFactor" {
+  @test.assert_raise(() => {
     create_and_configure_spacing_test_graph(
       elk_spacings_with_base_value(33.0)
       .with_factor(spacing_edge_edge, -0.000000001)
       .to_visitor(),
-    ),
-  )
+    )
+  })
 }
 
 ///|
-test "panic SpacingConfiguration testSpacingWithNegativeValue" {
-  ignore(
+test "SpacingConfiguration testSpacingWithNegativeValue" {
+  @test.assert_raise(() => {
     create_and_configure_spacing_test_graph(
       elk_spacings_with_base_value(33.0)
       .with_value(spacing_edge_edge, -0.000000001)
       .to_visitor(),
-    ),
-  )
+    )
+  })
 }
 
 ///|
@@ -179,45 +179,45 @@ test "SpacingConfiguration testDontOverwriteIfNotRequested" {
 }
 
 ///|
-test "panic SpacingConfiguration testSpacingWithFactorInvalidBaseOption" {
-  ignore(
+test "SpacingConfiguration testSpacingWithFactorInvalidBaseOption" {
+  @test.assert_raise(() => {
     create_and_configure_spacing_test_graph(
       elk_spacings_with_base_value(33.0)
       .with_factor(spacing_node_node, 2.0)
       .to_visitor(),
-    ),
-  )
+    )
+  })
 }
 
 ///|
-test "panic SpacingConfiguration testSpacingWithFactorInvalidAspectRatio" {
-  ignore(
+test "SpacingConfiguration testSpacingWithFactorInvalidAspectRatio" {
+  @test.assert_raise(() => {
     create_and_configure_spacing_test_graph(
       elk_spacings_with_base_value(33.0)
       .with_factor(aspect_ratio, 2.0)
       .to_visitor(),
-    ),
-  )
+    )
+  })
 }
 
 ///|
-test "panic SpacingConfiguration testSpacingWithValueInvalidBaseOption" {
-  ignore(
+test "SpacingConfiguration testSpacingWithValueInvalidBaseOption" {
+  @test.assert_raise(() => {
     create_and_configure_spacing_test_graph(
       elk_spacings_with_base_value(33.0)
       .with_value(spacing_node_node, 24.0)
       .to_visitor(),
-    ),
-  )
+    )
+  })
 }
 
 ///|
-test "panic SpacingConfiguration testSpacingWithValueInvalidAspectRatio" {
-  ignore(
+test "SpacingConfiguration testSpacingWithValueInvalidAspectRatio" {
+  @test.assert_raise(() => {
     create_and_configure_spacing_test_graph(
       elk_spacings_with_base_value(33.0)
       .with_value(aspect_ratio, 24.0)
       .to_visitor(),
-    ),
-  )
+    )
+  })
 }
