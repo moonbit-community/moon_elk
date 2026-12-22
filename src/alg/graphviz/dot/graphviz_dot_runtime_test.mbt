@@ -55,9 +55,9 @@ test "GraphvizDotActivator caches injector and manages lifecycle" {
 }
 
 ///|
-test "panic GraphvizDotActivator rejects unknown grammar" {
+test "GraphvizDotActivator rejects unknown grammar" {
   let activator = new_graphviz_dot_activator()
-  ignore(activator.get_runtime_module("unknown.grammar"))
+  @test.assert_raise(() => activator.get_runtime_module("unknown.grammar"))
 }
 
 ///|

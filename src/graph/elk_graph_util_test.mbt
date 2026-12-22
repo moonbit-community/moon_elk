@@ -22,8 +22,8 @@ test "ElkGraphUtil connectableShapeToNode" {
 }
 
 ///|
-test "panic ElkGraphUtil connectableShapeToNode with none" {
-  ignore(connectable_shape_to_node(None))
+test "ElkGraphUtil connectableShapeToNode with none" {
+  @test.assert_raise(() => connectable_shape_to_node(None))
 }
 
 ///|
@@ -35,8 +35,8 @@ test "ElkGraphUtil connectableShapeToPort" {
 }
 
 ///|
-test "panic ElkGraphUtil connectableShapeToPort with none" {
-  ignore(connectable_shape_to_port(None))
+test "ElkGraphUtil connectableShapeToPort with none" {
+  @test.assert_raise(() => connectable_shape_to_port(None))
 }
 
 ///|
@@ -245,12 +245,12 @@ test "ElkGraphUtil findBestEdgeContainment" {
 }
 
 ///|
-test "panic ElkGraphUtil findBestEdgeContainment with unconnected edge" {
+test "ElkGraphUtil findBestEdgeContainment with unconnected edge" {
   let edge = create_edge(None)
-  ignore(find_best_edge_containment(Some(edge)))
+  @test.assert_raise(() => find_best_edge_containment(Some(edge)))
 }
 
 ///|
-test "panic ElkGraphUtil findBestEdgeContainment with none" {
-  ignore(find_best_edge_containment(None))
+test "ElkGraphUtil findBestEdgeContainment with none" {
+  @test.assert_raise(() => find_best_edge_containment(None))
 }
