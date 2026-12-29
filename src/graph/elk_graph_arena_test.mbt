@@ -67,7 +67,8 @@ test "graph collection queries do not expose mutable model storage" {
 }
 
 ///|
-test "panic edges cannot retain targets from another graph arena" {
+#panic
+test "edges cannot retain targets from another graph arena" {
   let first_root = create_graph()
   let edge = create_edge(Some(first_root))
   let second_root = create_graph()
@@ -77,7 +78,8 @@ test "panic edges cannot retain targets from another graph arena" {
 }
 
 ///|
-test "panic edge section relations cannot create cycles" {
+#panic
+test "edge section relations cannot create cycles" {
   let root = create_graph()
   let edge = create_edge(Some(root))
   let first = create_edge_section(edge)
@@ -88,7 +90,8 @@ test "panic edge section relations cannot create cycles" {
 }
 
 ///|
-test "panic incoming edge section relations cannot create cycles" {
+#panic
+test "incoming edge section relations cannot create cycles" {
   let root = create_graph()
   let edge = create_edge(Some(root))
   let first = create_edge_section(edge)
@@ -122,7 +125,8 @@ test "a graph arena owns detached graph objects explicitly" {
 }
 
 ///|
-test "panic a stale graph handle cannot access a reused slot" {
+#panic
+test "a stale graph handle cannot access a reused slot" {
   let first_root = create_graph()
   dispose_graph(first_root)
   let second_root = create_graph()

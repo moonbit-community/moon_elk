@@ -65,7 +65,8 @@ test "graph arena slots own every graph object payload" {
 }
 
 ///|
-test "panic graph handles reject a mismatched slot generation" {
+#panic
+test "graph handles reject a mismatched slot generation" {
   let node = create_graph()
   let invalid : ElkNode = {
     arena: node.arena,
