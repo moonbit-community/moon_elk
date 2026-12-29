@@ -1,6 +1,6 @@
 ///|
-pub struct FBendpoint {
-  priv data : FBendpointData
+struct FBendpoint {
+  data : FBendpointData
 }
 
 ///|

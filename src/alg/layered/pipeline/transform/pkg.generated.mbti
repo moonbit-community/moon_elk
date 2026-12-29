@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/alg/layered/pipeline/transform"
 
 import {
@@ -65,9 +65,7 @@ pub struct LayeredIGraphTransformer[T] {
 pub fn[T] LayeredIGraphTransformer::apply_layout(Self[T], @runtime.LGraph) -> Unit
 pub fn[T] LayeredIGraphTransformer::import_graph(Self[T], T) -> @runtime.LGraph? raise
 
-pub struct LayeredTransformSession {
-  // private fields
-}
+type LayeredTransformSession
 pub fn LayeredTransformSession::clear(Self) -> Unit
 
 // Type aliases

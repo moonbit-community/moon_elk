@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/alg/rectpacking"
 
 import {
@@ -221,9 +221,7 @@ pub struct RectPackingLayoutProvider {
 pub fn RectPackingLayoutProvider::assemble_algorithm(Self, @graph.ElkNode) -> @core.LayoutProcessorPlan raise
 pub fn RectPackingLayoutProvider::layout(Self, @graph.ElkNode, @core.IElkProgressMonitor) -> Unit raise
 
-pub struct RectPackingSession {
-  // private fields
-}
+type RectPackingSession
 
 pub struct RectRow {
   mut height : Double

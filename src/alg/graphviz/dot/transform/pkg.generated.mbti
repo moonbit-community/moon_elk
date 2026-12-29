@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/alg/graphviz/dot/transform"
 
 import {
@@ -292,9 +292,7 @@ pub fn DotImporter::transform_node_statement(Self, @dot.DotNodeStatement, @graph
 pub fn DotImporter::transform_port_identifier(Self, String?, @graph.ElkNode) -> @graph.ElkPort
 pub fn DotImporter::transform_statements(Self, Array[@dot.DotStatement], @graph.ElkNode, DotTransformationData[@dot.DotGraphvizModel, @graph.ElkNode], DotImporterPropertyHolder, DotImporterPropertyHolder) -> Unit
 
-pub struct DotImporterPropertyHolder {
-  // private fields
-}
+type DotImporterPropertyHolder
 
 pub struct DotResourceSetProvider[R] {
   resource_set_provider : () -> R

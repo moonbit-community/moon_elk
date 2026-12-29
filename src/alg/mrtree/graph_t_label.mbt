@@ -1,6 +1,6 @@
 ///|
-pub struct MrtreeLabel {
-  priv data : MrtreeLabelData
+struct MrtreeLabel {
+  data : MrtreeLabelData
 }
 
 ///|

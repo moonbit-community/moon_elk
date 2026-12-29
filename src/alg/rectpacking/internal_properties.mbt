@@ -54,8 +54,8 @@ pub let rectpacking_internal_max_row_decrease : @graph.IProperty[Double] = @grap
 /// Rows are produced during packing and consumed during whitespace elimination.
 /// Keeping them in this session makes that phase dependency explicit and prevents
 /// layouts from communicating through a graph-keyed global map.
-pub struct RectPackingSession {
-  priv rows : Map[@graph.ElkNode, Array[RectRow]]
+struct RectPackingSession {
+  rows : Map[@graph.ElkNode, Array[RectRow]]
 }
 
 ///|

@@ -1,8 +1,8 @@
 ///|
-pub struct OptionMetadata {
-  priv algorithm_data_store : Map[String, LayoutAlgorithmData]
-  priv option_data_store : Map[String, LayoutOptionData]
-  priv category_data_store : Map[String, LayoutCategoryData]
+struct OptionMetadata {
+  algorithm_data_store : Map[String, LayoutAlgorithmData]
+  option_data_store : Map[String, LayoutOptionData]
+  category_data_store : Map[String, LayoutCategoryData]
 }
 
 ///|

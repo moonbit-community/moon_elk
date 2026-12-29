@@ -592,21 +592,21 @@ priv struct RecursiveLayeredContext {
 ///
 /// The importer and transferrer share one instance. No context can leak into a
 /// concurrent layout or survive after the owning transformer is discarded.
-pub struct LayeredTransformSession {
-  priv layout_state : @runtime.LayeredRunState
-  priv mut next_context_id : Int32
-  priv mut node_assignments : Map[@graph.ElkNode, Int32]
-  priv mut edge_assignments : Map[@graph.ElkEdge, Int32]
-  priv mut max_model_order_nodes : Int32
-  priv mut model_order_group_count : Int32
-  priv contexts : Map[Int32, (RecursiveLayeredContext, @graph.ElkNode)]
-  priv elk_to_lnode : Map[@graph.ElkNode, LNode]
-  priv elk_to_lport : Map[@graph.ElkPort, LPort]
-  priv ledge_to_elk_edge : Map[Int32, @graph.ElkEdge]
+struct LayeredTransformSession {
+  layout_state : @runtime.LayeredRunState
+  mut next_context_id : Int32
+  mut node_assignments : Map[@graph.ElkNode, Int32]
+  mut edge_assignments : Map[@graph.ElkEdge, Int32]
+  mut max_model_order_nodes : Int32
+  mut model_order_group_count : Int32
+  contexts : Map[Int32, (RecursiveLayeredContext, @graph.ElkNode)]
+  elk_to_lnode : Map[@graph.ElkNode, LNode]
+  elk_to_lport : Map[@graph.ElkPort, LPort]
+  ledge_to_elk_edge : Map[Int32, @graph.ElkEdge]
   /// The layered label made for each edge label, to write its layout back
   /// to: the processors that place end labels and center labels take the
   /// labels off their edge and put them back in another order.
-  priv elk_label_to_llabel : Map[@graph.ElkLabel, LLabel]
+  elk_label_to_llabel : Map[@graph.ElkLabel, LLabel]
 }
 
 ///|

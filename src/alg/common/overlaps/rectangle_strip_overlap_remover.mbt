@@ -1,6 +1,6 @@
 ///|
-pub struct RectangleNode {
-  priv data : RectangleNodeData
+struct RectangleNode {
+  data : RectangleNodeData
 }
 
 ///|

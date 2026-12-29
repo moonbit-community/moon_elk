@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/alg/common/overlaps"
 
 import {
@@ -27,9 +27,7 @@ pub struct IRectangleStripOverlapRemovalStrategy {
 }
 pub fn IRectangleStripOverlapRemovalStrategy::remove_overlaps(Self, RectangleStripOverlapRemover) -> Double raise
 
-pub struct RectangleNode {
-  // private fields
-}
+type RectangleNode
 pub fn RectangleNode::add_overlapping_node(Self, Self) -> Unit
 pub fn RectangleNode::clear_overlapping_nodes(Self) -> Unit
 pub fn RectangleNode::equal(Self, Self) -> Bool

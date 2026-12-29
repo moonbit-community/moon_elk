@@ -3,10 +3,10 @@
 ///
 /// A runtime owns registration state only. Per-layout mutable state belongs to
 /// `LayoutSession`, which keeps one runtime reusable across concurrent calls.
-pub struct LayoutRuntime {
-  priv option_metadata : OptionMetadata
-  priv algorithm_registry : AlgorithmRegistry
-  priv provider_registry : ProviderRegistry
+struct LayoutRuntime {
+  option_metadata : OptionMetadata
+  algorithm_registry : AlgorithmRegistry
+  provider_registry : ProviderRegistry
 }
 
 ///|
@@ -16,8 +16,8 @@ pub struct LayoutRuntime {
 /// data create a child session at their provider boundary (for example,
 /// `LayeredTransformSession`, `RectPackingSession`, and `VertiFlexSession`)
 /// instead of placing untyped values or dependency-specific types in core.
-pub struct LayoutSession {
-  priv mut error : Error?
+struct LayoutSession {
+  mut error : Error?
 }
 
 ///|
