@@ -1,6 +1,6 @@
 ///|
-pub struct FEdge {
-  priv mut data : FEdgeData
+struct FEdge {
+  mut data : FEdgeData
 }
 
 ///|

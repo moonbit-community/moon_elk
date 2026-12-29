@@ -1,6 +1,6 @@
 ///|
-pub struct FLabel {
-  priv mut data : FLabelData
+struct FLabel {
+  mut data : FLabelData
 }
 
 ///|

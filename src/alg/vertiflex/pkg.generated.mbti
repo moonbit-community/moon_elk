@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/alg/vertiflex"
 
 import {
@@ -153,9 +153,7 @@ pub struct VertiFlexLayoutProvider {
 pub fn VertiFlexLayoutProvider::assemble_algorithm(Self, @graph.ElkNode) -> @core.LayoutProcessorPlan raise
 pub fn VertiFlexLayoutProvider::layout(Self, @graph.ElkNode, @core.IElkProgressMonitor) -> Unit raise
 
-pub struct VertiFlexSession {
-  // private fields
-}
+type VertiFlexSession
 pub fn VertiFlexSession::clear(Self) -> Unit
 
 // Type aliases

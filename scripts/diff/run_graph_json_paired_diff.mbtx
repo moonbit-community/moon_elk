@@ -1,0 +1,776 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+struct MoonResult {
+  ok : Bool
+  total : Int32
+  passed : Int32
+  failed : Int32
+}
+
+///|
+struct RefClassResult {
+  ok : Bool?
+  tests : Int32
+  failures : Int32
+  errors : Int32
+}
+
+///|
+let pair_map : Array[(String, String)] = [
+  ("src/graph/json/graph_test.mbt", "GraphTest"),
+  ("src/graph/json/id_test.mbt", "IdTest"),
+  ("src/graph/json/edges_test.mbt", "EdgesTest"),
+  ("src/graph/json/export_test.mbt", "ExportTest"),
+  ("src/graph/json/layout_options_test.mbt", "LayoutOptionsTest"),
+  ("src/graph/json/sections_test.mbt", "SectionsTest"),
+  ("src/graph/json/transfer_layout_test.mbt", "TransferLayoutTest"),
+  ("src/graph/json/edge_coords_test.mbt", "EdgeCoordsTest"),
+  ("src/graph/json/individual_spacings_test.mbt", "IndividualSpacingsTest"),
+]
+
+///|
+let moon_only : Array[String] = [
+  "src/graph/json/json_adapter_test.mbt", "src/graph/json/json_import_exception_test.mbt",
+  "src/graph/json/json_meta_data_converter_test.mbt", "src/graph/json/test_support_test.mbt",
+]
+
+///|
+let default_ref_mvn_cmd : String = "mvn -f pom.xml -pl ../plugins/org.eclipse.elk.alg.common,../plugins/org.eclipse.elk.alg.disco,../plugins/org.eclipse.elk.alg.force,../plugins/org.eclipse.elk.alg.layered,../plugins/org.eclipse.elk.alg.mrtree,../plugins/org.eclipse.elk.alg.radial,../plugins/org.eclipse.elk.alg.rectpacking,../plugins/org.eclipse.elk.alg.spore,../plugins/org.eclipse.elk.alg.vertiflex,../plugins/org.eclipse.elk.core.meta,../plugins/org.eclipse.elk.core,../plugins/org.eclipse.elk.core.debug.grandom,../plugins/org.eclipse.elk.graph,../plugins/org.eclipse.elk.graph.json,../plugins/org.eclipse.elk.graph.text,../test/org.eclipse.elk.alg.test,../test/org.eclipse.elk.graph.json.test -DskipTests=false -DfailIfNoTests=false -Dtest=org.eclipse.elk.graph.json.test.* integration-test"
+
+///|
+fn shlex_split(cmd : String) -> Array[String] {
+  let out : Array[String] = []
+  let chars = cmd.to_array()
+  let n = chars.length()
+  let mut i = 0
+  while i < n {
+    while i < n &&
+          (
+            chars[i] == ' ' ||
+            chars[i] == '\t' ||
+            chars[i] == '\n' ||
+            chars[i] == '\r'
+          ) {
+      i = i + 1
+    }
+    if i >= n {
+      break
+    }
+    let buf = StringBuilder()
+    let mut in_single = false
+    let mut in_double = false
+    while i < n {
+      let ch = chars[i]
+      if in_single {
+        if ch == '\'' {
+          in_single = false
+        } else {
+          buf.write_char(ch)
+        }
+        i = i + 1
+      } else if in_double {
+        if ch == '"' {
+          in_double = false
+          i = i + 1
+        } else if ch == '\\' && i + 1 < n {
+          let next = chars[i + 1]
+          if next == '"' || next == '\\' || next == '$' || next == '`' {
+            buf.write_char(next)
+            i = i + 2
+          } else {
+            buf.write_char(ch)
+            i = i + 1
+          }
+        } else {
+          buf.write_char(ch)
+          i = i + 1
+        }
+      } else if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+        break
+      } else if ch == '\'' {
+        in_single = true
+        i = i + 1
+      } else if ch == '"' {
+        in_double = true
+        i = i + 1
+      } else if ch == '\\' && i + 1 < n {
+        buf.write_char(chars[i + 1])
+        i = i + 2
+      } else {
+        buf.write_char(ch)
+        i = i + 1
+      }
+    }
+    out.push(buf.to_string())
+  }
+  out
+}
+
+///|
+async fn run_cmd(cmd : Array[String], cwd : String) -> (Int32, String) {
+  if cmd.length() == 0 {
+    return (1, "empty command")
+  }
+  let program = cmd[0]
+  let args : Array[String] = []
+  for i = 1; i < cmd.length(); i = i + 1 {
+    args.push(cmd[i])
+  }
+  let res = @process.run(
+    program,
+    args,
+    cwd~,
+    stdout=Collect,
+    stderr=DuplicateStdout,
+    accepted_exit_code=fn(_) { true },
+  )
+  let out = res.stdout_text() catch { _ => "" }
+  (res.exit_code, out)
+}
+
+///|
+fn parse_int_or_zero(s : String) -> Int32 {
+  @string.parse_int(s.trim()) catch {
+    _ => 0
+  }
+}
+
+///|
+fn split_whitespace(s : String) -> Array[String] {
+  let parts : Array[String] = []
+  let buf = StringBuilder()
+  for ch in s {
+    if ch == ' ' ||
+      ch == '\t' ||
+      ch == '\n' ||
+      ch == '\r' ||
+      ch == '\u{0b}' ||
+      ch == '\u{0c}' {
+      let cur = buf.to_string()
+      if cur.length() > 0 {
+        parts.push(cur)
+        buf.reset()
+      }
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  let rem = buf.to_string()
+  if rem.length() > 0 {
+    parts.push(rem)
+  }
+  parts
+}
+
+///|
+fn first_line(s : String) -> String {
+  let buf = StringBuilder()
+  for ch in s {
+    if ch == '\n' || ch == '\r' {
+      break
+    }
+    buf.write_char(ch)
+  }
+  buf.to_string()
+}
+
+///|
+fn parse_moon_summary(output : String) -> (Int32, Int32, Int32) {
+  let marker = "Total tests:"
+  match output.rev_find(marker) {
+    None => (0, 0, 0)
+    Some(idx) => {
+      let tail = first_line(output[idx:].to_owned())
+        .replace_all(old=".", new="")
+        .replace_all(old=",", new="")
+      let parts = split_whitespace(tail)
+      if parts.length() >= 7 {
+        let total = @string.parse_int(parts[2]) catch { _ => return (0, 0, 0) }
+        let passed = @string.parse_int(parts[4]) catch { _ => return (0, 0, 0) }
+        let failed = @string.parse_int(parts[6]) catch { _ => return (0, 0, 0) }
+        (total, passed, failed)
+      } else {
+        (0, 0, 0)
+      }
+    }
+  }
+}
+
+///|
+fn stem_of_path(path_str : String) -> String {
+  let base = @path.Path(path_str).basename().to_owned()
+  match base.rev_find(".") {
+    Some(idx) => if idx > 0 { base[0:idx].to_owned() } else { base }
+    None => base
+  }
+}
+
+///|
+async fn run_moon_tests(
+  repo_root : String,
+  moon_target_root : String,
+) -> Map[String, MoonResult] {
+  let results : Map[String, MoonResult] = Map([])
+  let all_files : Array[String] = []
+  for pair in pair_map {
+    all_files.push(pair.0)
+  }
+  for f in moon_only {
+    all_files.push(f)
+  }
+  for moon_file in all_files {
+    let case_name = stem_of_path(moon_file)
+    let target_dir = @path.Path(moon_target_root)
+      .join(@path.Path(case_name))
+      .to_string()
+    let cmd = [
+      "moon", "test", moon_file, "--no-render", "--target-dir", target_dir,
+    ]
+    let (code, out) = run_cmd(cmd, repo_root)
+    let (total, passed, failed) = parse_moon_summary(out)
+    results[moon_file] = {
+      ok: code == 0 && failed == 0,
+      total,
+      passed,
+      failed,
+    }
+  }
+  results
+}
+
+///|
+async fn reset_reference_reports(report_dir : String) -> Unit {
+  if @fs.exists(report_dir) {
+    @fs.remove(report_dir, recursive=true, allow_missing=true)
+  }
+}
+
+///|
+fn is_xml_space(ch : Char) -> Bool {
+  ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+///|
+fn unescape_xml(s : String) -> String {
+  s
+  .replace_all(old="&quot;", new="\"")
+  .replace_all(old="&apos;", new="'")
+  .replace_all(old="&lt;", new="<")
+  .replace_all(old="&gt;", new=">")
+  .replace_all(old="&amp;", new="&")
+}
+
+///|
+fn parse_xml_root_tag(xml : String) -> (String, Map[String, String])? {
+  let chars = xml.to_array()
+  let n = chars.length()
+  let mut i = 0
+  while i < n {
+    if chars[i] != '<' {
+      i = i + 1
+      continue
+    }
+    if i + 1 < n && chars[i + 1] == '?' {
+      // Processing instruction <?...?>
+      i = i + 2
+      while i + 1 < n && !(chars[i] == '?' && chars[i + 1] == '>') {
+        i = i + 1
+      }
+      i = i + 2
+      continue
+    }
+    if i + 3 < n &&
+      chars[i + 1] == '!' &&
+      chars[i + 2] == '-' &&
+      chars[i + 3] == '-' {
+      // Comment <!--...-->
+      i = i + 4
+      while i + 2 < n &&
+            !(chars[i] == '-' && chars[i + 1] == '-' && chars[i + 2] == '>') {
+        i = i + 1
+      }
+      i = i + 3
+      continue
+    }
+    if i + 1 < n && chars[i + 1] == '!' {
+      // DOCTYPE or CDATA <!...>
+      i = i + 2
+      while i < n && chars[i] != '>' {
+        i = i + 1
+      }
+      i = i + 1
+      continue
+    }
+    // Opening element tag
+    i = i + 1
+    let tag_buf = StringBuilder()
+    while i < n && !is_xml_space(chars[i]) && chars[i] != '>' && chars[i] != '/' {
+      tag_buf.write_char(chars[i])
+      i = i + 1
+    }
+    let tag = tag_buf.to_string()
+    let attrs : Map[String, String] = Map([])
+    while i < n {
+      while i < n && is_xml_space(chars[i]) {
+        i = i + 1
+      }
+      if i >= n || chars[i] == '>' {
+        break
+      }
+      if chars[i] == '/' {
+        i = i + 1
+        continue
+      }
+      let key_buf = StringBuilder()
+      while i < n &&
+            !is_xml_space(chars[i]) &&
+            chars[i] != '=' &&
+            chars[i] != '>' &&
+            chars[i] != '/' {
+        key_buf.write_char(chars[i])
+        i = i + 1
+      }
+      let key = key_buf.to_string()
+      while i < n && is_xml_space(chars[i]) {
+        i = i + 1
+      }
+      if i < n && chars[i] == '=' {
+        i = i + 1
+        while i < n && is_xml_space(chars[i]) {
+          i = i + 1
+        }
+        if i < n && (chars[i] == '"' || chars[i] == '\'') {
+          let quote = chars[i]
+          i = i + 1
+          let val_buf = StringBuilder()
+          while i < n && chars[i] != quote {
+            val_buf.write_char(chars[i])
+            i = i + 1
+          }
+          if i < n && chars[i] == quote {
+            i = i + 1
+          }
+          attrs[key] = unescape_xml(val_buf.to_string())
+        }
+      }
+    }
+    return Some((tag, attrs))
+  }
+  None
+}
+
+///|
+async fn parse_reference_reports(
+  report_dir : String,
+) -> Map[String, RefClassResult] {
+  let out : Map[String, RefClassResult] = Map([])
+  if !@fs.exists(report_dir) {
+    return out
+  }
+  let entries = @fs.readdir(report_dir, sort=true) catch { _ => return out }
+  for entry in entries {
+    if !entry.has_suffix(".xml") {
+      continue
+    }
+    let xml_file = @path.Path(report_dir).join(@path.Path(entry)).to_string()
+    let xml_text = @fs.read_text(xml_file) catch { _ => continue }
+    match parse_xml_root_tag(xml_text) {
+      None => continue
+      Some((tag, attrs)) => {
+        if tag != "testsuite" {
+          continue
+        }
+        let suite_name = attrs.get("name").unwrap_or("")
+        let class_name = match suite_name.rev_find(".") {
+          Some(idx) => suite_name[idx + 1:].to_owned()
+          None => suite_name
+        }
+        let tests = parse_int_or_zero(attrs.get("tests").unwrap_or("0"))
+        let failures = parse_int_or_zero(attrs.get("failures").unwrap_or("0"))
+        let errors = parse_int_or_zero(attrs.get("errors").unwrap_or("0"))
+        let ok = failures == 0 && errors == 0
+        out[class_name] = { ok: Some(ok), tests, failures, errors, }
+      }
+    }
+  }
+  out
+}
+
+///|
+fn truncate_string(s : String, max_chars : Int32) -> String {
+  let chars = s.to_array()
+  if chars.length() <= max_chars {
+    return s
+  }
+  let buf = StringBuilder()
+  for i = 0; i < max_chars; i = i + 1 {
+    buf.write_char(chars[i])
+  }
+  buf.to_string()
+}
+
+///|
+fn join_lines(lines : Array[String]) -> String {
+  let buf = StringBuilder()
+  for i, line in lines {
+    if i > 0 {
+      buf.write_string("\n")
+    }
+    buf.write_string(line)
+  }
+  buf.to_string()
+}
+
+///|
+async fn write_report(
+  out_dir : String,
+  moon_results : Map[String, MoonResult],
+  ref_results : Map[String, RefClassResult],
+  ref_run_code : Int32?,
+  ref_run_output : String?,
+  skip_ref_run : Bool,
+) -> (String, String, Int32) {
+  @fs.mkdir(out_dir, recursive=true, allow_existing=true)
+  let report_json = @path.Path(out_dir)
+    .join(@path.Path("graph_json_paired_diff_report.json"))
+    .to_string()
+  let report_md = @path.Path(out_dir)
+    .join(@path.Path("graph_json_paired_diff_report.md"))
+    .to_string()
+
+  let rows_json : Array[Json] = []
+  let md_rows : Array[String] = []
+  let mut mismatches = 0
+
+  for pair in pair_map {
+    let moon_file = pair.0
+    let ref_class = pair.1
+    let moon = moon_results.get(moon_file)
+    let ref_res = ref_results.get(ref_class)
+    let moon_ok = match moon {
+      Some(m) => m.ok
+      None => false
+    }
+    let ref_ok : Bool? = match ref_res {
+      Some(r) => r.ok
+      None => None
+    }
+    let matched = match ref_ok {
+      None => skip_ref_run
+      Some(rok) => moon_ok == rok
+    }
+    if !matched {
+      mismatches = mismatches + 1
+    }
+
+    let row : Map[String, Json] = Map([])
+    row["moon_file"] = Json::string(moon_file)
+    row["ref_class"] = Json::string(ref_class)
+    row["moon_ok"] = Json::boolean(moon_ok)
+    row["moon_total"] = Json::number(
+      (match moon {
+        Some(m) => m.total
+        None => 0
+      }).to_double(),
+    )
+    row["moon_passed"] = Json::number(
+      (match moon {
+        Some(m) => m.passed
+        None => 0
+      }).to_double(),
+    )
+    row["moon_failed"] = Json::number(
+      (match moon {
+        Some(m) => m.failed
+        None => 0
+      }).to_double(),
+    )
+    row["ref_ok"] = match ref_ok {
+      Some(v) => Json::boolean(v)
+      None => Json::null()
+    }
+    row["ref_tests"] = Json::number(
+      (match ref_res {
+        Some(r) => r.tests
+        None => 0
+      }).to_double(),
+    )
+    row["ref_failures"] = Json::number(
+      (match ref_res {
+        Some(r) => r.failures
+        None => 0
+      }).to_double(),
+    )
+    row["ref_errors"] = Json::number(
+      (match ref_res {
+        Some(r) => r.errors
+        None => 0
+      }).to_double(),
+    )
+    row["matched"] = Json::boolean(matched)
+    rows_json.push(Json::object(row))
+
+    let moon_state = if moon_ok { "PASS" } else { "FAIL" }
+    let ref_state = match ref_ok {
+      None => "N/A"
+      Some(true) => "PASS"
+      Some(false) => "FAIL"
+    }
+    let matched_str = if matched { "YES" } else { "NO" }
+    md_rows.push(
+      "| `\{moon_file}` | `\{ref_class}` | `\{moon_state}` | `\{ref_state}` | `\{matched_str}` |",
+    )
+  }
+
+  let moon_only_json : Array[Json] = []
+  for f in moon_only {
+    moon_only_json.push(Json::string(f))
+  }
+  let ref_run_obj : Map[String, Json] = Map([])
+  ref_run_obj["skipped"] = Json::boolean(skip_ref_run)
+  ref_run_obj["exit_code"] = match ref_run_code {
+    Some(c) => Json::number(c.to_double())
+    None => Json::null()
+  }
+  ref_run_obj["output_head"] = Json::string(
+    truncate_string(ref_run_output.unwrap_or(""), 6000),
+  )
+
+  let payload : Map[String, Json] = Map([])
+  payload["paired_rows"] = Json::array(rows_json)
+  payload["moon_only_files"] = Json::array(moon_only_json)
+  payload["reference_run"] = Json::object(ref_run_obj)
+  payload["mismatch_count"] = Json::number(mismatches.to_double())
+
+  @fs.write_text(
+    report_json,
+    Json::object(payload).stringify(indent=2),
+    create_mode=CreateOrTruncate,
+  )
+
+  let lines : Array[String] = []
+  lines.push("# Graph JSON Paired Diff Report")
+  lines.push("")
+  lines.push("## Summary")
+  lines.push("")
+  lines.push("- Paired cases: `\{pair_map.length()}`")
+  lines.push("- Mismatches: `\{mismatches}`")
+  lines.push("- Moon-only cases: `\{moon_only.length()}`")
+  if skip_ref_run {
+    lines.push("- Reference run: `skipped`")
+  } else {
+    let code_str = match ref_run_code {
+      Some(c) => c.to_string()
+      None => "None"
+    }
+    lines.push("- Reference run exit code: `\{code_str}`")
+  }
+  lines.push("")
+  lines.push("## Paired Matrix")
+  lines.push("")
+  lines.push(
+    "| Moon test file | Reference class | Moon | Reference | Matched |",
+  )
+  lines.push("|---|---|---:|---:|---:|")
+  for row in md_rows {
+    lines.push(row)
+  }
+  lines.push("")
+  lines.push("## Moon-Only Cases")
+  lines.push("")
+  for f in moon_only {
+    lines.push("- `\{f}`")
+  }
+  lines.push("")
+
+  @fs.write_text(report_md, join_lines(lines), create_mode=CreateOrTruncate)
+  (report_json, report_md, mismatches)
+}
+
+///|
+async fn detect_repo_root() -> String {
+  let cwd = @env.current_dir().unwrap_or(".")
+  let mut cur = @path.Path(cwd).resolve()
+  for _ in 0..<10 {
+    let candidate = cur.join(@path.Path("moon.mod")).to_string()
+    if @fs.exists(candidate) {
+      return cur.to_string()
+    }
+    let parent = cur.dirname()
+    if parent == cur {
+      break
+    }
+    cur = parent
+  }
+  @path.Path(cwd).resolve().to_string()
+}
+
+///|
+fn resolve_against(base : String, raw : String) -> String raise {
+  let p = @path.Path(raw)
+  if p.is_absolute() {
+    p.normalize().to_string()
+  } else {
+    @path.Path(base).join(p).resolve().to_string()
+  }
+}
+
+///|
+fn print_help() -> Unit {
+  println(
+    "Usage: moon run scripts/diff/run_graph_json_paired_diff.mbtx -- [options]\n\n" +
+    "Run local paired diff checks for graph/json tests.\n\n" +
+    "Options:\n" +
+    "  --repo-root <path>        moon_elk repository root (default: auto-detect)\n" +
+    "  --out-dir <path>          Output report directory (default: artifacts/diff/graph_json)\n" +
+    "  --moon-target-root <path> Base target dir for moon test runs (default: /tmp/moon_elk_graph_json_pairdiff)\n" +
+    "  --skip-ref-run            Skip running ELK-reference tests; parse existing reports only\n" +
+    "  --ref-report-dir <path>   JUnit XML report directory for ELK-reference graph.json tests\n" +
+    "  --ref-root <path>         Working directory to run reference maven command (default: elk-reference/build)\n" +
+    "  --ref-mvn-cmd <cmd>       Maven command to run ELK-reference graph/json tests\n" +
+    "  -h, --help                Show this help message",
+  )
+}
+
+///|
+fn split_long_option(arg : String) -> (String, String?) {
+  if arg.has_prefix("--") {
+    match arg.find("=") {
+      Some(eq) => (arg[0:eq].to_owned(), Some(arg[eq + 1:].to_owned()))
+      None => (arg, None)
+    }
+  } else {
+    (arg, None)
+  }
+}
+
+///|
+async fn require_opt_value(
+  args : Array[String],
+  idx : Int32,
+  inline_val : String?,
+  flag : String,
+) -> (String, Int32) {
+  match inline_val {
+    Some(v) => (v, idx + 1)
+    None =>
+      if idx + 1 < args.length() {
+        (args[idx + 1], idx + 2)
+      } else {
+        @stdio.stderr.text.write("Missing value for argument: \{flag}\n")
+        @env.exit(2)
+      }
+  }
+}
+
+///|
+fn main {
+  let args = @env.args()
+  let mut repo_root_arg : String? = None
+  let mut out_dir_arg = "artifacts/diff/graph_json"
+  let mut moon_target_root = "/tmp/moon_elk_graph_json_pairdiff"
+  let mut skip_ref_run = false
+  let mut ref_report_dir_arg = "elk-reference/test/org.eclipse.elk.graph.json.test/target/surefire-reports"
+  let mut ref_root_arg = "elk-reference/build"
+  let mut ref_mvn_cmd = default_ref_mvn_cmd
+
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    let (flag, inline_val) = split_long_option(arg)
+    if (flag == "-h" || flag == "--help") && inline_val is None {
+      print_help()
+      return
+    } else if flag == "--skip-ref-run" && inline_val is None {
+      skip_ref_run = true
+      i = i + 1
+    } else if flag == "--repo-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      repo_root_arg = Some(val)
+      i = next_i
+    } else if flag == "--out-dir" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      out_dir_arg = val
+      i = next_i
+    } else if flag == "--moon-target-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      moon_target_root = val
+      i = next_i
+    } else if flag == "--ref-report-dir" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      ref_report_dir_arg = val
+      i = next_i
+    } else if flag == "--ref-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      ref_root_arg = val
+      i = next_i
+    } else if flag == "--ref-mvn-cmd" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      ref_mvn_cmd = val
+      i = next_i
+    } else {
+      @stdio.stderr.text.write("Unknown or incomplete argument: \{arg}\n")
+      @env.exit(2)
+    }
+  }
+
+  let repo_root = match repo_root_arg {
+    Some(r) => @path.Path(r).resolve().to_string()
+    None => detect_repo_root()
+  }
+  let out_dir = @path.Path(out_dir_arg).resolve().to_string()
+  let ref_report_dir = resolve_against(repo_root, ref_report_dir_arg)
+  let ref_root = resolve_against(repo_root, ref_root_arg)
+
+  let moon_results = run_moon_tests(repo_root, moon_target_root)
+
+  let mut ref_code : Int32? = None
+  let mut ref_output : String? = None
+  if !skip_ref_run {
+    reset_reference_reports(ref_report_dir)
+    let (code, output) = run_cmd(shlex_split(ref_mvn_cmd), ref_root)
+    ref_code = Some(code)
+    ref_output = Some(output)
+  }
+
+  let ref_results = parse_reference_reports(ref_report_dir)
+  let (report_json, report_md, mismatches) = write_report(
+    out_dir, moon_results, ref_results, ref_code, ref_output, skip_ref_run,
+  )
+
+  println("Moon cases executed: \{moon_results.length()}")
+  println("Reference classes parsed: \{ref_results.length()}")
+  println("Mismatches: \{mismatches}")
+  println("Report (json): \{report_json}")
+  println("Report (md): \{report_md}")
+
+  if !skip_ref_run {
+    match ref_code {
+      Some(c) if c != 0 => {
+        @stdio.stderr.text.write(
+          "Reference run failed; see report json output_head for details.\n",
+        )
+        @env.exit(3)
+      }
+      _ => ()
+    }
+    if ref_results.length() == 0 {
+      @stdio.stderr.text.write("Reference run produced no JUnit XML reports.\n")
+      @env.exit(4)
+    }
+  }
+  if mismatches > 0 {
+    @env.exit(2)
+  }
+}

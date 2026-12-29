@@ -1,9 +1,9 @@
 ///|
-pub struct ElkEdge {
-  priv mut arena : GraphArena
-  priv mut slot : Int32
-  priv mut generation : Int32
-  priv id : Int32
+struct ElkEdge {
+  mut arena : GraphArena
+  mut slot : Int32
+  mut generation : Int32
+  id : Int32
 }
 
 ///|

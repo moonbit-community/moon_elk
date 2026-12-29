@@ -1,0 +1,877 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+struct MoonPackageResult {
+  ok : Bool
+  total : Int32
+  passed : Int32
+  failed : Int32
+}
+
+///|
+struct RefPluginResult {
+  ok : Bool?
+  tests : Int32
+  failures : Int32
+  errors : Int32
+  skipped : Int32
+  classes : Int32
+}
+
+///|
+let plugin_to_moon : Array[(String, String)] = [
+  ("org.eclipse.elk.alg.common.test", "src/alg/common"),
+  ("org.eclipse.elk.alg.disco.test", "src/alg/disco"),
+  ("org.eclipse.elk.alg.force.test", "src/alg/force"),
+  ("org.eclipse.elk.alg.layered.test", "src/alg/layered"),
+  ("org.eclipse.elk.alg.mrtree.test", "src/alg/mrtree"),
+  ("org.eclipse.elk.alg.radial.test", "src/alg/radial"),
+  ("org.eclipse.elk.alg.rectpacking.test", "src/alg/rectpacking"),
+  ("org.eclipse.elk.alg.spore.test", "src/alg/spore"),
+  ("org.eclipse.elk.alg.test", "src/alg/test"),
+  ("org.eclipse.elk.alg.topdown.test", "src/alg/topdownpacking"),
+  ("org.eclipse.elk.core.test", "src/core"),
+  ("org.eclipse.elk.graph.json.test", "src/graph/json"),
+  ("org.eclipse.elk.graph.test", "src/graph"),
+  ("org.eclipse.elk.shared.test", "src/shared"),
+]
+
+///|
+fn shlex_split(cmd : String) -> Array[String] {
+  let out : Array[String] = []
+  let chars = cmd.to_array()
+  let n = chars.length()
+  let mut i = 0
+  while i < n {
+    while i < n &&
+          (
+            chars[i] == ' ' ||
+            chars[i] == '\t' ||
+            chars[i] == '\n' ||
+            chars[i] == '\r'
+          ) {
+      i = i + 1
+    }
+    if i >= n {
+      break
+    }
+    let buf = StringBuilder()
+    let mut in_single = false
+    let mut in_double = false
+    while i < n {
+      let ch = chars[i]
+      if in_single {
+        if ch == '\'' {
+          in_single = false
+        } else {
+          buf.write_char(ch)
+        }
+        i = i + 1
+      } else if in_double {
+        if ch == '"' {
+          in_double = false
+          i = i + 1
+        } else if ch == '\\' && i + 1 < n {
+          let next = chars[i + 1]
+          if next == '"' || next == '\\' || next == '$' || next == '`' {
+            buf.write_char(next)
+            i = i + 2
+          } else {
+            buf.write_char(ch)
+            i = i + 1
+          }
+        } else {
+          buf.write_char(ch)
+          i = i + 1
+        }
+      } else if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+        break
+      } else if ch == '\'' {
+        in_single = true
+        i = i + 1
+      } else if ch == '"' {
+        in_double = true
+        i = i + 1
+      } else if ch == '\\' && i + 1 < n {
+        buf.write_char(chars[i + 1])
+        i = i + 2
+      } else {
+        buf.write_char(ch)
+        i = i + 1
+      }
+    }
+    out.push(buf.to_string())
+  }
+  out
+}
+
+///|
+async fn run_cmd(cmd : Array[String], cwd : String) -> (Int32, String) {
+  if cmd.length() == 0 {
+    return (1, "empty command")
+  }
+  let program = cmd[0]
+  let args : Array[String] = []
+  for i = 1; i < cmd.length(); i = i + 1 {
+    args.push(cmd[i])
+  }
+  let res = @process.run(
+    program,
+    args,
+    cwd~,
+    stdout=Collect,
+    stderr=DuplicateStdout,
+    accepted_exit_code=fn(_) { true },
+  )
+  let out = res.stdout_text() catch { _ => "" }
+  (res.exit_code, out)
+}
+
+///|
+fn parse_int_or_zero(s : String) -> Int32 {
+  @string.parse_int(s.trim()) catch {
+    _ => 0
+  }
+}
+
+///|
+fn split_whitespace(s : String) -> Array[String] {
+  let parts : Array[String] = []
+  let buf = StringBuilder()
+  for ch in s {
+    if ch == ' ' ||
+      ch == '\t' ||
+      ch == '\n' ||
+      ch == '\r' ||
+      ch == '\u{0b}' ||
+      ch == '\u{0c}' {
+      let cur = buf.to_string()
+      if cur.length() > 0 {
+        parts.push(cur)
+        buf.reset()
+      }
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  let rem = buf.to_string()
+  if rem.length() > 0 {
+    parts.push(rem)
+  }
+  parts
+}
+
+///|
+fn first_line(s : String) -> String {
+  let buf = StringBuilder()
+  for ch in s {
+    if ch == '\n' || ch == '\r' {
+      break
+    }
+    buf.write_char(ch)
+  }
+  buf.to_string()
+}
+
+///|
+fn parse_moon_summary(output : String) -> (Int32, Int32, Int32) {
+  let marker = "Total tests:"
+  match output.rev_find(marker) {
+    None => (0, 0, 0)
+    Some(idx) => {
+      let tail = first_line(output[idx:].to_owned())
+        .replace_all(old=".", new="")
+        .replace_all(old=",", new="")
+      let parts = split_whitespace(tail)
+      if parts.length() >= 7 {
+        let total = @string.parse_int(parts[2]) catch { _ => return (0, 0, 0) }
+        let passed = @string.parse_int(parts[4]) catch { _ => return (0, 0, 0) }
+        let failed = @string.parse_int(parts[6]) catch { _ => return (0, 0, 0) }
+        (total, passed, failed)
+      } else {
+        (0, 0, 0)
+      }
+    }
+  }
+}
+
+///|
+fn safe_target_name(package_path : String) -> String {
+  package_path.replace_all(old="/", new="_")
+}
+
+///|
+async fn run_moon_tests(
+  repo_root : String,
+  moon_target_root : String,
+) -> Map[String, MoonPackageResult] {
+  let results : Map[String, MoonPackageResult] = Map([])
+  for pair in plugin_to_moon {
+    let package_path = pair.1
+    let target_dir = @path.Path(moon_target_root)
+      .join(@path.Path(safe_target_name(package_path)))
+      .to_string()
+    let cmd = [
+      "moon", "test", package_path, "--no-render", "--target-dir", target_dir,
+    ]
+    let (code, out) = run_cmd(cmd, repo_root)
+    let (total, passed, failed) = parse_moon_summary(out)
+    results[package_path] = {
+      ok: code == 0 && failed == 0,
+      total,
+      passed,
+      failed,
+    }
+  }
+  results
+}
+
+///|
+async fn reset_reference_reports(repo_root : String) -> Unit {
+  for pair in plugin_to_moon {
+    let plugin = pair.0
+    let report_dir = @path.Path(repo_root)
+      .join(@path.Path("elk-reference/test/\{plugin}/target/surefire-reports"))
+      .to_string()
+    if @fs.exists(report_dir) {
+      @fs.remove(report_dir, recursive=true, allow_missing=true)
+    }
+  }
+}
+
+///|
+async fn discover_reference_plugin_modules(repo_root : String) -> Array[String] {
+  let plugins_root = @path.Path(repo_root)
+    .join(@path.Path("elk-reference/plugins"))
+    .to_string()
+  let modules : Array[String] = []
+  if !@fs.exists(plugins_root) {
+    return modules
+  }
+  let entries = @fs.readdir(plugins_root, sort=true) catch {
+    _ => return modules
+  }
+  for name in entries {
+    if !name.has_prefix("org.eclipse.elk.") {
+      continue
+    }
+    let full = @path.Path(plugins_root).join(@path.Path(name)).to_string()
+    let is_dir = match @fs.kind(full) {
+      Directory => true
+      _ => false
+    }
+    if is_dir {
+      modules.push("../plugins/\{name}")
+    }
+  }
+  modules.sort_by(String::lexical_compare)
+  modules
+}
+
+///|
+fn join_strings(items : Array[String], sep : String) -> String {
+  let buf = StringBuilder()
+  for i, item in items {
+    if i > 0 {
+      buf.write_string(sep)
+    }
+    buf.write_string(item)
+  }
+  buf.to_string()
+}
+
+///|
+async fn default_reference_command(
+  repo_root : String,
+  elk_repo : String,
+  models_repo : String,
+) -> Array[String] {
+  let all_modules = discover_reference_plugin_modules(repo_root)
+  for pair in plugin_to_moon {
+    all_modules.push("../test/\{pair.0}")
+  }
+  [
+    "mvn",
+    "-f",
+    "pom.xml",
+    "-fae",
+    "-pl",
+    join_strings(all_modules, ","),
+    "-Dtests.paths.elk-repo=\{elk_repo}",
+    "-Dtests.paths.models-repo=\{models_repo}",
+    "-DskipTests=false",
+    "-DfailIfNoTests=false",
+    "integration-test",
+  ]
+}
+
+///|
+fn is_xml_space(ch : Char) -> Bool {
+  ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+///|
+fn unescape_xml(s : String) -> String {
+  s
+  .replace_all(old="&quot;", new="\"")
+  .replace_all(old="&apos;", new="'")
+  .replace_all(old="&lt;", new="<")
+  .replace_all(old="&gt;", new=">")
+  .replace_all(old="&amp;", new="&")
+}
+
+///|
+fn parse_xml_root_tag(xml : String) -> (String, Map[String, String])? {
+  let chars = xml.to_array()
+  let n = chars.length()
+  let mut i = 0
+  while i < n {
+    if chars[i] != '<' {
+      i = i + 1
+      continue
+    }
+    if i + 1 < n && chars[i + 1] == '?' {
+      i = i + 2
+      while i + 1 < n && !(chars[i] == '?' && chars[i + 1] == '>') {
+        i = i + 1
+      }
+      i = i + 2
+      continue
+    }
+    if i + 3 < n &&
+      chars[i + 1] == '!' &&
+      chars[i + 2] == '-' &&
+      chars[i + 3] == '-' {
+      i = i + 4
+      while i + 2 < n &&
+            !(chars[i] == '-' && chars[i + 1] == '-' && chars[i + 2] == '>') {
+        i = i + 1
+      }
+      i = i + 3
+      continue
+    }
+    if i + 1 < n && chars[i + 1] == '!' {
+      i = i + 2
+      while i < n && chars[i] != '>' {
+        i = i + 1
+      }
+      i = i + 1
+      continue
+    }
+    i = i + 1
+    let tag_buf = StringBuilder()
+    while i < n && !is_xml_space(chars[i]) && chars[i] != '>' && chars[i] != '/' {
+      tag_buf.write_char(chars[i])
+      i = i + 1
+    }
+    let tag = tag_buf.to_string()
+    let attrs : Map[String, String] = Map([])
+    while i < n {
+      while i < n && is_xml_space(chars[i]) {
+        i = i + 1
+      }
+      if i >= n || chars[i] == '>' {
+        break
+      }
+      if chars[i] == '/' {
+        i = i + 1
+        continue
+      }
+      let key_buf = StringBuilder()
+      while i < n &&
+            !is_xml_space(chars[i]) &&
+            chars[i] != '=' &&
+            chars[i] != '>' &&
+            chars[i] != '/' {
+        key_buf.write_char(chars[i])
+        i = i + 1
+      }
+      let key = key_buf.to_string()
+      while i < n && is_xml_space(chars[i]) {
+        i = i + 1
+      }
+      if i < n && chars[i] == '=' {
+        i = i + 1
+        while i < n && is_xml_space(chars[i]) {
+          i = i + 1
+        }
+        if i < n && (chars[i] == '"' || chars[i] == '\'') {
+          let quote = chars[i]
+          i = i + 1
+          let val_buf = StringBuilder()
+          while i < n && chars[i] != quote {
+            val_buf.write_char(chars[i])
+            i = i + 1
+          }
+          if i < n && chars[i] == quote {
+            i = i + 1
+          }
+          attrs[key] = unescape_xml(val_buf.to_string())
+        }
+      }
+    }
+    return Some((tag, attrs))
+  }
+  None
+}
+
+///|
+async fn parse_reference_reports(
+  repo_root : String,
+) -> Map[String, RefPluginResult] {
+  let results : Map[String, RefPluginResult] = Map([])
+  for pair in plugin_to_moon {
+    let plugin = pair.0
+    let report_dir = @path.Path(repo_root)
+      .join(@path.Path("elk-reference/test/\{plugin}/target/surefire-reports"))
+      .to_string()
+    if !@fs.exists(report_dir) {
+      results[plugin] = {
+        ok: None,
+        tests: 0,
+        failures: 0,
+        errors: 0,
+        skipped: 0,
+        classes: 0,
+      }
+      continue
+    }
+    let mut tests = 0
+    let mut failures = 0
+    let mut errors = 0
+    let mut skipped = 0
+    let mut classes = 0
+    let entries = @fs.readdir(report_dir, sort=true) catch { _ => [] }
+    for entry in entries {
+      if !entry.has_suffix(".xml") {
+        continue
+      }
+      let xml_file = @path.Path(report_dir).join(@path.Path(entry)).to_string()
+      let xml_text = @fs.read_text(xml_file) catch { _ => continue }
+      match parse_xml_root_tag(xml_text) {
+        None => continue
+        Some((tag, attrs)) => {
+          if tag != "testsuite" {
+            continue
+          }
+          classes = classes + 1
+          tests = tests + parse_int_or_zero(attrs.get("tests").unwrap_or("0"))
+          failures = failures +
+            parse_int_or_zero(attrs.get("failures").unwrap_or("0"))
+          errors = errors +
+            parse_int_or_zero(attrs.get("errors").unwrap_or("0"))
+          skipped = skipped +
+            parse_int_or_zero(attrs.get("skipped").unwrap_or("0"))
+        }
+      }
+    }
+    let ok : Bool? = if classes == 0 {
+      None
+    } else {
+      Some(failures == 0 && errors == 0)
+    }
+    results[plugin] = { ok, tests, failures, errors, skipped, classes, }
+  }
+  results
+}
+
+///|
+fn truncate_string(s : String, max_chars : Int32) -> String {
+  let chars = s.to_array()
+  if chars.length() <= max_chars {
+    return s
+  }
+  let buf = StringBuilder()
+  for i = 0; i < max_chars; i = i + 1 {
+    buf.write_char(chars[i])
+  }
+  buf.to_string()
+}
+
+///|
+async fn write_report(
+  out_dir : String,
+  moon_results : Map[String, MoonPackageResult],
+  ref_results : Map[String, RefPluginResult],
+  ref_run_code : Int32?,
+  ref_run_output : String?,
+  skip_ref_run : Bool,
+) -> (String, String, Int32) {
+  @fs.mkdir(out_dir, recursive=true, allow_existing=true)
+  let report_json = @path.Path(out_dir)
+    .join(@path.Path("full_plugin_diff_report.json"))
+    .to_string()
+  let report_md = @path.Path(out_dir)
+    .join(@path.Path("full_plugin_diff_report.md"))
+    .to_string()
+
+  let rows_json : Array[Json] = []
+  let md_rows : Array[String] = []
+  let mut mismatches = 0
+
+  for pair in plugin_to_moon {
+    let plugin = pair.0
+    let moon_pkg = pair.1
+    let moon = moon_results.get(moon_pkg)
+    let ref_res = ref_results.get(plugin)
+    let moon_ok = match moon {
+      Some(m) => m.ok
+      None => false
+    }
+    let ref_ok : Bool? = match ref_res {
+      Some(r) => r.ok
+      None => None
+    }
+    let matched = match ref_ok {
+      None => skip_ref_run
+      Some(rok) => moon_ok == rok
+    }
+    if !matched {
+      mismatches = mismatches + 1
+    }
+
+    let row : Map[String, Json] = Map([])
+    row["ref_plugin"] = Json::string(plugin)
+    row["moon_package"] = Json::string(moon_pkg)
+    row["moon_ok"] = Json::boolean(moon_ok)
+    row["moon_total"] = Json::number(
+      (match moon {
+        Some(m) => m.total
+        None => 0
+      }).to_double(),
+    )
+    row["moon_passed"] = Json::number(
+      (match moon {
+        Some(m) => m.passed
+        None => 0
+      }).to_double(),
+    )
+    row["moon_failed"] = Json::number(
+      (match moon {
+        Some(m) => m.failed
+        None => 0
+      }).to_double(),
+    )
+    row["ref_ok"] = match ref_ok {
+      Some(v) => Json::boolean(v)
+      None => Json::null()
+    }
+    row["ref_classes"] = Json::number(
+      (match ref_res {
+        Some(r) => r.classes
+        None => 0
+      }).to_double(),
+    )
+    row["ref_tests"] = Json::number(
+      (match ref_res {
+        Some(r) => r.tests
+        None => 0
+      }).to_double(),
+    )
+    row["ref_failures"] = Json::number(
+      (match ref_res {
+        Some(r) => r.failures
+        None => 0
+      }).to_double(),
+    )
+    row["ref_errors"] = Json::number(
+      (match ref_res {
+        Some(r) => r.errors
+        None => 0
+      }).to_double(),
+    )
+    row["ref_skipped"] = Json::number(
+      (match ref_res {
+        Some(r) => r.skipped
+        None => 0
+      }).to_double(),
+    )
+    row["matched"] = Json::boolean(matched)
+    rows_json.push(Json::object(row))
+
+    let moon_state = if moon_ok { "PASS" } else { "FAIL" }
+    let ref_state = match ref_ok {
+      None => "N/A"
+      Some(true) => "PASS"
+      Some(false) => "FAIL"
+    }
+    let matched_str = if matched { "YES" } else { "NO" }
+    md_rows.push(
+      "| `\{plugin}` | `\{moon_pkg}` | `\{moon_state}` | `\{ref_state}` | `\{matched_str}` |",
+    )
+  }
+
+  let ref_run_obj : Map[String, Json] = Map([])
+  ref_run_obj["skipped"] = Json::boolean(skip_ref_run)
+  ref_run_obj["exit_code"] = match ref_run_code {
+    Some(c) => Json::number(c.to_double())
+    None => Json::null()
+  }
+  ref_run_obj["output_head"] = Json::string(
+    truncate_string(ref_run_output.unwrap_or(""), 6000),
+  )
+
+  let payload : Map[String, Json] = Map([])
+  payload["rows"] = Json::array(rows_json)
+  payload["mapping_count"] = Json::number(plugin_to_moon.length().to_double())
+  payload["mismatch_count"] = Json::number(mismatches.to_double())
+  payload["reference_run"] = Json::object(ref_run_obj)
+
+  @fs.write_text(
+    report_json,
+    Json::object(payload).stringify(indent=2),
+    create_mode=CreateOrTruncate,
+  )
+
+  let lines : Array[String] = []
+  lines.push("# Full ELK Plugin Differential Report")
+  lines.push("")
+  lines.push("## Summary")
+  lines.push("")
+  lines.push("- Mapped plugin pairs: `\{plugin_to_moon.length()}`")
+  lines.push("- Mismatches: `\{mismatches}`")
+  if skip_ref_run {
+    lines.push("- Reference run: `skipped`")
+  } else {
+    let code_str = match ref_run_code {
+      Some(c) => c.to_string()
+      None => "None"
+    }
+    lines.push("- Reference run exit code: `\{code_str}`")
+  }
+  lines.push("")
+  lines.push("## Matrix")
+  lines.push("")
+  lines.push(
+    "| Reference test plugin | Moon package | Moon | Reference | Matched |",
+  )
+  lines.push("|---|---|---:|---:|---:|")
+  for row in md_rows {
+    lines.push(row)
+  }
+
+  @fs.write_text(
+    report_md,
+    join_strings(lines, "\n"),
+    create_mode=CreateOrTruncate,
+  )
+  (report_json, report_md, mismatches)
+}
+
+///|
+async fn detect_repo_root() -> String {
+  let cwd = @env.current_dir().unwrap_or(".")
+  let mut cur = @path.Path(cwd).resolve()
+  for _ in 0..<10 {
+    let candidate = cur.join(@path.Path("moon.mod")).to_string()
+    if @fs.exists(candidate) {
+      return cur.to_string()
+    }
+    let parent = cur.dirname()
+    if parent == cur {
+      break
+    }
+    cur = parent
+  }
+  @path.Path(cwd).resolve().to_string()
+}
+
+///|
+fn resolve_against(base : String, raw : String) -> String raise {
+  let p = @path.Path(raw)
+  if p.is_absolute() {
+    p.normalize().to_string()
+  } else {
+    @path.Path(base).join(p).resolve().to_string()
+  }
+}
+
+///|
+fn print_help() -> Unit {
+  println(
+    "Usage: moon run scripts/diff/run_full_plugin_diff.mbtx -- [options]\n\n" +
+    "Run full plugin-level differential checks against elk-reference tests.\n\n" +
+    "Options:\n" +
+    "  --repo-root <path>        moon_elk repository root (default: auto-detect)\n" +
+    "  --out-dir <path>          Output report directory (default: artifacts/diff/full)\n" +
+    "  --moon-target-root <path> Base target dir for moon test runs (default: /tmp/moon_elk_full_plugin_diff)\n" +
+    "  --skip-ref-run            Skip running ELK-reference tests and parse existing reports only\n" +
+    "  --ref-root <path>         Working directory for the reference Maven command (default: elk-reference/build)\n" +
+    "  --elk-repo <path>         Path to ELK reference repository root (default: elk-reference)\n" +
+    "  --models-repo <path>      Path to ELK models repository root (default: elk-models)\n" +
+    "  --ref-mvn-cmd <cmd>       Override reference Maven command\n" +
+    "  -h, --help                Show this help message",
+  )
+}
+
+///|
+fn split_long_option(arg : String) -> (String, String?) {
+  if arg.has_prefix("--") {
+    match arg.find("=") {
+      Some(eq) => (arg[0:eq].to_owned(), Some(arg[eq + 1:].to_owned()))
+      None => (arg, None)
+    }
+  } else {
+    (arg, None)
+  }
+}
+
+///|
+async fn require_opt_value(
+  args : Array[String],
+  idx : Int32,
+  inline_val : String?,
+  flag : String,
+) -> (String, Int32) {
+  match inline_val {
+    Some(v) => (v, idx + 1)
+    None =>
+      if idx + 1 < args.length() {
+        (args[idx + 1], idx + 2)
+      } else {
+        @stdio.stderr.text.write("Missing value for argument: \{flag}\n")
+        @env.exit(2)
+      }
+  }
+}
+
+///|
+fn main {
+  let args = @env.args()
+  let mut repo_root_arg : String? = None
+  let mut out_dir_arg = "artifacts/diff/full"
+  let mut moon_target_root = "/tmp/moon_elk_full_plugin_diff"
+  let mut skip_ref_run = false
+  let mut ref_root_arg = "elk-reference/build"
+  let mut elk_repo_arg = "elk-reference"
+  let mut models_repo_arg = "elk-models"
+  let mut ref_mvn_cmd_arg : String? = None
+
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    let (flag, inline_val) = split_long_option(arg)
+    if (flag == "-h" || flag == "--help") && inline_val is None {
+      print_help()
+      return
+    } else if flag == "--skip-ref-run" && inline_val is None {
+      skip_ref_run = true
+      i = i + 1
+    } else if flag == "--repo-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      repo_root_arg = Some(val)
+      i = next_i
+    } else if flag == "--out-dir" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      out_dir_arg = val
+      i = next_i
+    } else if flag == "--moon-target-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      moon_target_root = val
+      i = next_i
+    } else if flag == "--ref-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      ref_root_arg = val
+      i = next_i
+    } else if flag == "--elk-repo" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      elk_repo_arg = val
+      i = next_i
+    } else if flag == "--models-repo" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      models_repo_arg = val
+      i = next_i
+    } else if flag == "--ref-mvn-cmd" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      ref_mvn_cmd_arg = Some(val)
+      i = next_i
+    } else {
+      @stdio.stderr.text.write("Unknown or incomplete argument: \{arg}\n")
+      @env.exit(2)
+    }
+  }
+
+  let repo_root = match repo_root_arg {
+    Some(r) => @path.Path(r).resolve().to_string()
+    None => detect_repo_root()
+  }
+  let out_dir = @path.Path(out_dir_arg).resolve().to_string()
+  let ref_root = resolve_against(repo_root, ref_root_arg)
+  let elk_repo = resolve_against(repo_root, elk_repo_arg)
+  let models_repo = resolve_against(repo_root, models_repo_arg)
+
+  let moon_results = run_moon_tests(repo_root, moon_target_root)
+
+  let mut ref_code : Int32? = None
+  let mut ref_output : String? = None
+  if !skip_ref_run {
+    if !@fs.exists(elk_repo) {
+      @stdio.stderr.text.write(
+        "ELK repository path does not exist: \{elk_repo}\n",
+      )
+      @env.exit(5)
+    }
+    if !@fs.exists(models_repo) {
+      @stdio.stderr.text.write(
+        "Models repository path does not exist: \{models_repo}. Clone https://github.com/eclipse-elk/elk-models first.\n",
+      )
+      @env.exit(6)
+    }
+    reset_reference_reports(repo_root)
+    let cmd = match ref_mvn_cmd_arg {
+      Some(override_cmd) => shlex_split(override_cmd)
+      None => default_reference_command(repo_root, elk_repo, models_repo)
+    }
+    let (code, output) = run_cmd(cmd, ref_root)
+    ref_code = Some(code)
+    ref_output = Some(output)
+  }
+
+  let ref_results = parse_reference_reports(repo_root)
+  let (report_json, report_md, mismatches) = write_report(
+    out_dir, moon_results, ref_results, ref_code, ref_output, skip_ref_run,
+  )
+
+  println("Plugin pairs checked: \{plugin_to_moon.length()}")
+  println("Mismatches: \{mismatches}")
+  println("Report (json): \{report_json}")
+  println("Report (md): \{report_md}")
+
+  if !skip_ref_run {
+    match ref_code {
+      Some(c) if c != 0 => {
+        @stdio.stderr.text.write(
+          "Reference run failed; see report json output_head for details.\n",
+        )
+        @env.exit(3)
+      }
+      _ => ()
+    }
+    let mut incomplete = false
+    for _, r in ref_results {
+      if r.ok is None {
+        incomplete = true
+        break
+      }
+    }
+    if incomplete {
+      @stdio.stderr.text.write(
+        "Reference reports are incomplete for one or more test plugins.\n",
+      )
+      @env.exit(4)
+    }
+  }
+  if mismatches > 0 {
+    @env.exit(2)
+  }
+}

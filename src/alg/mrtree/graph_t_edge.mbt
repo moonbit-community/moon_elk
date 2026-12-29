@@ -1,6 +1,6 @@
 ///|
-pub struct MrtreeEdge {
-  priv mut data : MrtreeEdgeData
+struct MrtreeEdge {
+  mut data : MrtreeEdgeData
 }
 
 ///|

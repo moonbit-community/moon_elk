@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/core"
 
 import {
@@ -1616,9 +1616,7 @@ pub(all) struct IWhiteBoxTestable[G] {
 }
 pub fn[G] IWhiteBoxTestable::set_test_controller(Self[G], TestController[G]?) -> Unit
 
-pub struct IndividualSpacings {
-  // private fields
-}
+type IndividualSpacings
 pub fn IndividualSpacings::entries(Self) -> Array[(String, String)]
 pub fn IndividualSpacings::get_option(Self, String) -> String?
 pub fn IndividualSpacings::has_option(Self, String) -> Bool
@@ -1944,16 +1942,12 @@ pub fn LayoutProcessorPlan::is_empty(Self) -> Bool
 pub fn LayoutProcessorPlan::length(Self) -> Int32
 pub fn LayoutProcessorPlan::steps(Self) -> Array[&RunnableLayoutProcessor]
 
-pub struct LayoutRuntime {
-  // private fields
-}
+type LayoutRuntime
 pub fn LayoutRuntime::option_metadata(Self) -> OptionMetadata
 pub fn LayoutRuntime::register_elk_engine_layout_delegate(Self, (Self, LayoutSession, Map[String, @json.Json], Map[String, @json.Json]) -> Unit raise) -> Unit
 pub fn LayoutRuntime::register_layout_algorithm(Self, String, (Self, LayoutSession, @graph.ElkNode, IElkProgressMonitor) -> Unit raise) -> Unit
 
-pub struct LayoutSession {
-  // private fields
-}
+type LayoutSession
 pub fn LayoutSession::clear_error(Self) -> Unit
 pub fn LayoutSession::has_error(Self) -> Bool
 pub fn LayoutSession::record_error(Self, Error) -> Unit
@@ -2051,9 +2045,7 @@ pub(all) enum NormalizationFunction {
   Binary
 }
 
-pub struct OptionMetadata {
-  // private fields
-}
+type OptionMetadata
 pub fn OptionMetadata::algorithm_data(Self, String) -> LayoutAlgorithmData?
 pub fn OptionMetadata::algorithm_data_by_suffix(Self, String) -> LayoutAlgorithmData?
 pub fn OptionMetadata::algorithm_data_values(Self) -> Array[LayoutAlgorithmData]

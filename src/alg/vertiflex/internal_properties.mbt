@@ -1,16 +1,16 @@
 ///|
 /// Per-layout ownership for VertiFlex outlines and placement scratch data.
-pub struct VertiFlexSession {
-  priv left_outlines : Map[@graph.ElkNode, OutlineNode]
-  priv right_outlines : Map[@graph.ElkNode, OutlineNode]
-  priv outline_max_depths : Map[@graph.ElkNode, Double]
-  priv min_x : Map[@graph.ElkNode, Double]
-  priv max_x : Map[@graph.ElkNode, Double]
-  priv min_y : Map[@graph.ElkNode, Double]
-  priv max_y : Map[@graph.ElkNode, Double]
-  priv roots : Map[@graph.ElkNode, @graph.ElkNode]
-  priv edge_bend_heights : Map[@graph.ElkNode, Double]
-  priv node_model_orders : Map[@graph.ElkNode, Int32]
+struct VertiFlexSession {
+  left_outlines : Map[@graph.ElkNode, OutlineNode]
+  right_outlines : Map[@graph.ElkNode, OutlineNode]
+  outline_max_depths : Map[@graph.ElkNode, Double]
+  min_x : Map[@graph.ElkNode, Double]
+  max_x : Map[@graph.ElkNode, Double]
+  min_y : Map[@graph.ElkNode, Double]
+  max_y : Map[@graph.ElkNode, Double]
+  roots : Map[@graph.ElkNode, @graph.ElkNode]
+  edge_bend_heights : Map[@graph.ElkNode, Double]
+  node_model_orders : Map[@graph.ElkNode, Int32]
 }
 
 ///|

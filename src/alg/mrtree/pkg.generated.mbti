@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/alg/mrtree"
 
 import {
@@ -398,9 +398,7 @@ pub struct MrtreeComponentsProcessor {
 pub fn MrtreeComponentsProcessor::pack(Self, Array[MrtreeGraph]) -> MrtreeGraph raise
 pub fn MrtreeComponentsProcessor::split(Self, MrtreeGraph) -> Array[MrtreeGraph] raise
 
-pub struct MrtreeEdge {
-  // private fields
-}
+type MrtreeEdge
 pub fn MrtreeEdge::equal(Self, Self) -> Bool
 pub fn MrtreeEdge::not_equal(Self, Self) -> Bool
 pub impl Eq for MrtreeEdge
@@ -411,9 +409,7 @@ pub struct MrtreeElkGraphImporter {
 pub fn MrtreeElkGraphImporter::apply_layout(Self, MrtreeGraph) -> Unit raise
 pub fn MrtreeElkGraphImporter::import_graph(Self, @graph.ElkNode) -> MrtreeGraph raise
 
-pub struct MrtreeGraph {
-  // private fields
-}
+type MrtreeGraph
 pub fn MrtreeGraph::equal(Self, Self) -> Bool
 pub fn MrtreeGraph::not_equal(Self, Self) -> Bool
 pub impl Eq for MrtreeGraph
@@ -439,9 +435,7 @@ pub enum MrtreeIntermediateProcessorStrategy {
   DetreeifyingProc
 }
 
-pub struct MrtreeLabel {
-  // private fields
-}
+type MrtreeLabel
 pub fn MrtreeLabel::equal(Self, Self) -> Bool
 pub fn MrtreeLabel::not_equal(Self, Self) -> Bool
 pub fn MrtreeLabel::to_repr(Self) -> @debug.Repr
@@ -463,9 +457,7 @@ pub fn MrtreeMultiLevelEdgeNodeNodeGap::neighbor_two(Self) -> MrtreeNode?
 pub fn MrtreeMultiLevelEdgeNodeNodeGap::on_first_node_side(Self) -> Bool
 pub fn MrtreeMultiLevelEdgeNodeNodeGap::on_last_node_side(Self) -> Bool
 
-pub struct MrtreeNode {
-  // private fields
-}
+type MrtreeNode
 pub fn MrtreeNode::equal(Self, Self) -> Bool
 pub fn MrtreeNode::hash(Self) -> Int32
 pub fn MrtreeNode::hash_combine(Self, Hasher) -> Unit

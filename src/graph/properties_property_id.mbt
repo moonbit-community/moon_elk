@@ -5,9 +5,9 @@
 /// created. Two independent hashes make accidental identity collisions
 /// negligible without introducing a process-global string interning registry.
 #derive(Eq, Hash, Debug)
-pub struct PropertyId {
-  priv first : Int32
-  priv second : Int32
+struct PropertyId {
+  first : Int32
+  second : Int32
 }
 
 ///|

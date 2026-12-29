@@ -1,9 +1,9 @@
 ///|
-pub struct ElkPort {
-  priv arena : GraphArena
-  priv slot : Int32
-  priv generation : Int32
-  priv id : Int32
+struct ElkPort {
+  arena : GraphArena
+  slot : Int32
+  generation : Int32
+  id : Int32
 }
 
 ///|

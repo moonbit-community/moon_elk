@@ -5,15 +5,15 @@
 /// access therefore uses checked array indexing instead of a process-global
 /// handle-to-slot map. Disposing the arena releases every payload and makes all
 /// outstanding handles invalid.
-pub struct GraphArena {
-  priv mut alive : Bool
-  priv mut next_object_id : Int32
-  priv mut root : ElkNode?
-  priv nodes : Array[NodeSlot]
-  priv ports : Array[PortSlot]
-  priv edges : Array[EdgeSlot]
-  priv edge_sections : Array[EdgeSectionSlot]
-  priv labels : Array[LabelSlot]
+struct GraphArena {
+  mut alive : Bool
+  mut next_object_id : Int32
+  mut root : ElkNode?
+  nodes : Array[NodeSlot]
+  ports : Array[PortSlot]
+  edges : Array[EdgeSlot]
+  edge_sections : Array[EdgeSectionSlot]
+  labels : Array[LabelSlot]
 }
 
 ///|

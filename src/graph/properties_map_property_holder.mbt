@@ -1,6 +1,6 @@
 ///|
-pub struct MapPropertyHolder {
-  priv mut entries : Array[JsonPropertyEntry]?
+struct MapPropertyHolder {
+  mut entries : Array[JsonPropertyEntry]?
 }
 
 ///|

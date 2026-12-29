@@ -1,7 +1,7 @@
 ///|
-pub struct MrtreeNode {
-  priv mut data : MrtreeNodeData
-  priv handle : Int32
+struct MrtreeNode {
+  mut data : MrtreeNodeData
+  handle : Int32
 }
 
 ///|

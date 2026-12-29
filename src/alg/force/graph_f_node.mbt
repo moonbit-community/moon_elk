@@ -1,6 +1,6 @@
 ///|
-pub struct FNode {
-  priv mut data : FNodeData
+struct FNode {
+  mut data : FNodeData
 }
 
 ///|

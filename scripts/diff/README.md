@@ -2,8 +2,8 @@
 
 This directory contains local-only differential checks between:
 
-- MoonBit port (`/Users/zhengyu/Documents/projects/moon_elk/src/**`)
-- Java reference (`/Users/zhengyu/Documents/projects/moon_elk/elk-reference/**`)
+- MoonBit port (`src/**`)
+- Java reference (`elk-reference/**`)
 
 No CI integration is required.
 
@@ -11,7 +11,7 @@ No CI integration is required.
 
 Script:
 
-- `/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_graph_json_paired_diff.sh`
+- `scripts/diff/run_graph_json_paired_diff.mbtx`
 
 It runs:
 
@@ -22,29 +22,29 @@ It runs:
 ### Usage
 
 ```bash
-/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_graph_json_paired_diff.sh
+moon run scripts/diff/run_graph_json_paired_diff.mbtx
 ```
 
 ### Output
 
 - JSON report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/graph_json/graph_json_paired_diff_report.json`
+  - `artifacts/diff/graph_json/graph_json_paired_diff_report.json`
 - Markdown report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/graph_json/graph_json_paired_diff_report.md`
+  - `artifacts/diff/graph_json/graph_json_paired_diff_report.md`
 
 ### Useful Flags
 
 Skip Java execution and only parse existing JUnit XML:
 
 ```bash
-/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_graph_json_paired_diff.sh \
+moon run scripts/diff/run_graph_json_paired_diff.mbtx -- \
   --skip-ref-run
 ```
 
 Override ELK-reference Maven command:
 
 ```bash
-/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_graph_json_paired_diff.sh \
+moon run scripts/diff/run_graph_json_paired_diff.mbtx -- \
   --ref-mvn-cmd "mvn -q -f pom.xml -pl ../plugins/org.eclipse.elk.core,../plugins/org.eclipse.elk.graph,../plugins/org.eclipse.elk.alg.layered,../plugins/org.eclipse.elk.graph.json,../test/org.eclipse.elk.graph.json.test -DskipTests=false test"
 ```
 
@@ -58,7 +58,7 @@ Override ELK-reference Maven command:
 
 Script:
 
-- `/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_full_plugin_diff.sh`
+- `scripts/diff/run_full_plugin_diff.mbtx`
 
 It runs:
 
@@ -97,30 +97,29 @@ It runs:
 ### Usage
 
 ```bash
-/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_full_plugin_diff.sh
+moon run scripts/diff/run_full_plugin_diff.mbtx
 ```
 
 Prerequisite:
 
-- Clone models repository to `/Users/zhengyu/Documents/projects/moon_elk/elk-models` (or pass `--models-repo`):
+- Clone models repository to `elk-models` (or pass `--models-repo`):
 
 ```bash
-cd /Users/zhengyu/Documents/projects/moon_elk
 git clone https://github.com/eclipse-elk/elk-models.git elk-models
 ```
 
 ### Output
 
 - JSON report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/full/full_plugin_diff_report.json`
+  - `artifacts/diff/full/full_plugin_diff_report.json`
 - Markdown report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/full/full_plugin_diff_report.md`
+  - `artifacts/diff/full/full_plugin_diff_report.md`
 
 ## elkjs vs moon_elk JSON Diff
 
 Script:
 
-- `/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_elkjs_moon_json_diff.sh`
+- `scripts/diff/run_elkjs_moon_json_diff.mbtx`
 
 It runs:
 
@@ -143,28 +142,28 @@ npm install elkjs@0.8.2
 Use ELK reference checkout `v0.8.1` (closest matching ELK line for elkjs `0.8.2`):
 
 ```bash
-cd /Users/zhengyu/Documents/projects/moon_elk/elk-reference
+cd elk-reference
 git checkout v0.8.1
 ```
 
 ### Usage
 
 ```bash
-/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_elkjs_moon_json_diff.sh
+moon run scripts/diff/run_elkjs_moon_json_diff.mbtx
 ```
 
 ### Output
 
 - JSON report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/elkjs_moon_json/elkjs_moon_json_diff_report.json`
+  - `artifacts/diff/elkjs_moon_json/elkjs_moon_json_diff_report.json`
 - Markdown report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/elkjs_moon_json/elkjs_moon_json_diff_report.md`
+  - `artifacts/diff/elkjs_moon_json/elkjs_moon_json_diff_report.md`
 
 ## elkjs vs moon_elk/core Expanded JSON Diff
 
 Script:
 
-- `/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_elkjs_moon_core_json_diff.sh`
+- `scripts/diff/run_elkjs_moon_core_json_diff.mbtx`
 
 It runs:
 
@@ -179,7 +178,7 @@ It runs:
 ### Usage
 
 ```bash
-/Users/zhengyu/Documents/projects/moon_elk/scripts/diff/run_elkjs_moon_core_json_diff.sh \
+moon run scripts/diff/run_elkjs_moon_core_json_diff.mbtx -- \
   --random-case-count 120 \
   --seed 20260222
 ```
@@ -187,6 +186,6 @@ It runs:
 ### Output
 
 - JSON report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/elkjs_moon_core_json/elkjs_moon_core_json_diff_report.json`
+  - `artifacts/diff/elkjs_moon_core_json/elkjs_moon_core_json_diff_report.json`
 - Markdown report:
-  - `/Users/zhengyu/Documents/projects/moon_elk/artifacts/diff/elkjs_moon_core_json/elkjs_moon_core_json_diff_report.md`
+  - `artifacts/diff/elkjs_moon_core_json/elkjs_moon_core_json_diff_report.md`

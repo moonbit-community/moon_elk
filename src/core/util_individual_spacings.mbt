@@ -24,8 +24,8 @@ fn individual_spacings_exception_message(
 }
 
 ///|
-pub struct IndividualSpacings {
-  priv mut entries : Array[(@graph.OptionId, String, String)]?
+struct IndividualSpacings {
+  mut entries : Array[(@graph.OptionId, String, String)]?
 }
 
 ///|

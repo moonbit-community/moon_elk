@@ -1,0 +1,2692 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "moonbitlang/core/random",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+let supported_algorithms : Array[String] = [
+  "layered", "force", "stress", "radial", "mrtree", "rectpacking", "sporeOverlap",
+  "sporeCompaction", "fixed", "box", "random", "disco",
+]
+
+///|
+let unsupported_algorithms : Array[String] = [
+  "vertiflex", "topdownpacking", "libavoid", "dot", "neato", "fdp", "sfdp", "twopi",
+  "circo",
+]
+
+///|
+let default_realworld_roots : Array[String] = [
+  "elk-models/realworld/ptolemy", "elk-models/tests",
+]
+
+///|
+let layered_directions : Array[String] = ["RIGHT", "DOWN", "LEFT", "UP"]
+
+///|
+let layered_port_sides : Array[String] = ["EAST", "WEST", "NORTH", "SOUTH"]
+
+///|
+let layered_port_constraints : Array[String] = [
+  "FIXED_POS", "FIXED_ORDER", "FIXED_SIDE", "FREE",
+]
+
+///|
+let layered_edge_routings : Array[String] = ["ORTHOGONAL", "POLYLINE"]
+
+///|
+let removed_layout_option_keys : Array[String] = [
+  "elk.layered.considerModelOrder.strategy", "org.eclipse.elk.layered.considerModelOrder.strategy",
+  "elk.layered.crossingMinimization.forceNodeModelOrder", "org.eclipse.elk.layered.crossingMinimization.forceNodeModelOrder",
+]
+
+///|
+struct DiffCase {
+  mut name : String
+  category : String
+  algorithm : String
+  source : String
+  input_graph : Json
+}
+
+///|
+struct InvalidCase {
+  source : String
+  error : String
+}
+
+///|
+struct EdgeRoutingStats {
+  mut missing_edge_mismatch : Int32
+  mut section_count_mismatch : Int32
+  mut start_anchor_mismatch : Int32
+  mut end_anchor_mismatch : Int32
+  mut bendpoint_count_mismatch : Int32
+  mut bendpoint_coord_mismatch : Int32
+}
+
+///|
+struct CaseRow {
+  case_name : String
+  category : String
+  algorithm : String
+  source : String
+  strict_matched : Bool
+  geometry_matched : Bool
+  edge_routing_matched : Bool
+  edge_routing_stats : EdgeRoutingStats
+  moon_ok : Bool
+  elkjs_ok : Bool
+  moon_error : String?
+  elkjs_error : String?
+  moon_error_kind : String
+  elkjs_error_kind : String
+  first_diff_path : String?
+}
+
+///|
+struct AlgorithmBucket {
+  algorithm : String
+  mut case_count : Int32
+  mut strict_mismatch_count : Int32
+  mut geometry_mismatch_count : Int32
+  mut edge_routing_mismatch_count : Int32
+  mut first_diff_path : String?
+}
+
+///|
+#derive(Eq)
+struct Point2D {
+  x : Double
+  y : Double
+}
+
+///|
+#derive(Eq)
+struct SectionSig {
+  start : Point2D
+  end : Point2D
+  bends : Array[Point2D]
+}
+
+///|
+#derive(Eq)
+struct NodeGeom {
+  parent : String?
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+///|
+#derive(Eq)
+struct LabelGeom {
+  owner : String
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+///|
+#derive(Eq)
+struct EdgeGeom {
+  owner : String
+  sources : Array[String]
+  targets : Array[String]
+  sections : Array[SectionSig]
+}
+
+///|
+#derive(Eq)
+struct GeometrySignature {
+  nodes : Map[String, NodeGeom]
+  ports : Map[String, NodeGeom]
+  labels : Map[String, LabelGeom]
+  edges : Map[String, EdgeGeom]
+}
+
+///|
+fn j_obj(pairs : Array[(String, Json)]) -> Json {
+  let m : Map[String, Json] = Map([])
+  for pair in pairs {
+    m[pair.0] = pair.1
+  }
+  Json::object(m)
+}
+
+///|
+fn j_num(n : Int32) -> Json {
+  Json::number(n.to_double())
+}
+
+///|
+fn j_str(s : String) -> Json {
+  Json::string(s)
+}
+
+///|
+fn j_arr(items : Array[Json]) -> Json {
+  Json::array(items)
+}
+
+///|
+fn algorithm_alias(lowered : String) -> String? {
+  match lowered {
+    "org.eclipse.elk.layered" => Some("layered")
+    "org.eclipse.elk.force" => Some("force")
+    "org.eclipse.elk.stress" => Some("stress")
+    "org.eclipse.elk.radial" => Some("radial")
+    "org.eclipse.elk.mrtree" => Some("mrtree")
+    "org.eclipse.elk.rectpacking" => Some("rectpacking")
+    "org.eclipse.elk.sporeoverlap" => Some("sporeOverlap")
+    "org.eclipse.elk.sporecompaction" => Some("sporeCompaction")
+    "org.eclipse.elk.fixed" => Some("fixed")
+    "org.eclipse.elk.box" => Some("box")
+    "org.eclipse.elk.random" => Some("random")
+    "org.eclipse.elk.vertiflex" => Some("vertiflex")
+    "org.eclipse.elk.disco" => Some("disco")
+    "org.eclipse.elk.topdownpacking" => Some("topdownpacking")
+    "org.eclipse.elk.libavoid" => Some("libavoid")
+    "org.eclipse.elk.graphviz.dot" => Some("dot")
+    "org.eclipse.elk.graphviz.neato" => Some("neato")
+    "org.eclipse.elk.graphviz.fdp" => Some("fdp")
+    "org.eclipse.elk.graphviz.sfdp" => Some("sfdp")
+    "org.eclipse.elk.graphviz.twopi" => Some("twopi")
+    "org.eclipse.elk.graphviz.circo" => Some("circo")
+    "sporeoverlap" => Some("sporeOverlap")
+    "sporecompaction" => Some("sporeCompaction")
+    _ => None
+  }
+}
+
+///|
+fn normalize_algorithm_str(raw : String) -> String? {
+  let value = raw.trim().to_owned()
+  if value.length() == 0 {
+    return None
+  }
+  if supported_algorithms.contains(value) ||
+    unsupported_algorithms.contains(value) {
+    return Some(value)
+  }
+  let lowered = value.to_lower()
+  match algorithm_alias(lowered) {
+    Some(mapped) => return Some(mapped)
+    None => ()
+  }
+  if lowered.has_prefix("org.eclipse.elk.graphviz.") {
+    let tail = match lowered.rev_find(".") {
+      Some(idx) => lowered[idx + 1:].to_owned()
+      None => lowered
+    }
+    return Some(tail)
+  }
+  let tail = match lowered.rev_find(".") {
+    Some(idx) => lowered[idx + 1:].to_owned()
+    None => lowered
+  }
+  match algorithm_alias(tail) {
+    Some(mapped) => return Some(mapped)
+    None => ()
+  }
+  if supported_algorithms.contains(tail) ||
+    unsupported_algorithms.contains(tail) {
+    return Some(tail)
+  }
+  Some(value)
+}
+
+///|
+fn json_to_opt_string(v : Json?) -> String? {
+  match v {
+    None | Some(Null) => None
+    Some(String(s)) => Some(s)
+    Some(Number(d, ..)) => Some(d.to_string())
+    Some(True) => Some("true")
+    Some(False) => Some("false")
+    Some(other) => Some(other.stringify())
+  }
+}
+
+///|
+fn normalize_algorithm_json(raw : Json?) -> String? {
+  match json_to_opt_string(raw) {
+    None => None
+    Some(s) => normalize_algorithm_str(s)
+  }
+}
+
+///|
+fn parse_include_algorithms(raw : String) -> Array[String] {
+  let value = raw.trim().to_owned()
+  if value.length() == 0 || value == "supported" {
+    return supported_algorithms.copy()
+  }
+  if value == "all" {
+    let out = supported_algorithms.copy()
+    for a in unsupported_algorithms {
+      out.push(a)
+    }
+    return out
+  }
+  let out : Array[String] = []
+  for part in value.split(",") {
+    match normalize_algorithm_str(part.to_owned()) {
+      Some(norm) => if !out.contains(norm) { out.push(norm) }
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn extract_algorithm_from_graph(graph : Json) -> String? {
+  match graph {
+    Object(map) =>
+      match map.get("layoutOptions") {
+        Some(Object(options)) => {
+          match normalize_algorithm_json(options.get("algorithm")) {
+            Some(a) => return Some(a)
+            None => ()
+          }
+          normalize_algorithm_json(options.get("elk.algorithm"))
+        }
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn clone_json(value : Json) -> Json {
+  match value {
+    Array(items) => {
+      let out : Array[Json] = []
+      for item in items {
+        out.push(clone_json(item))
+      }
+      Json::array(out)
+    }
+    Object(map) => {
+      let out : Map[String, Json] = Map([])
+      for k, v in map {
+        out[k] = clone_json(v)
+      }
+      Json::object(out)
+    }
+    _ => value
+  }
+}
+
+///|
+fn ensure_algorithm_layout_option(graph : Json, algorithm : String) -> Unit {
+  match graph {
+    Object(map) =>
+      match map.get("layoutOptions") {
+        Some(Object(options)) => options["algorithm"] = Json::string(algorithm)
+        _ => {
+          let options : Map[String, Json] = Map([])
+          options["algorithm"] = Json::string(algorithm)
+          map["layoutOptions"] = Json::object(options)
+        }
+      }
+    _ => ()
+  }
+}
+
+///|
+fn strip_keys_from_options(obj : Map[String, Json]) -> Unit {
+  match obj.get("layoutOptions") {
+    Some(Object(options)) =>
+      for key in removed_layout_option_keys {
+        options.remove(key)
+      }
+    _ => ()
+  }
+}
+
+///|
+fn strip_removed_layout_options(graph : Json) -> Unit {
+  match graph {
+    Object(map) => {
+      strip_keys_from_options(map)
+      match map.get("children") {
+        Some(Array(children)) =>
+          for child in children {
+            strip_removed_layout_options(child)
+          }
+        _ => ()
+      }
+      match map.get("ports") {
+        Some(Array(ports)) =>
+          for port in ports {
+            match port {
+              Object(pmap) => {
+                strip_keys_from_options(pmap)
+                match pmap.get("labels") {
+                  Some(Array(labels)) =>
+                    for label in labels {
+                      match label {
+                        Object(lmap) => strip_keys_from_options(lmap)
+                        _ => ()
+                      }
+                    }
+                  _ => ()
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+      match map.get("labels") {
+        Some(Array(labels)) =>
+          for label in labels {
+            match label {
+              Object(lmap) => strip_keys_from_options(lmap)
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+      match map.get("edges") {
+        Some(Array(edges)) =>
+          for edge in edges {
+            match edge {
+              Object(emap) => {
+                strip_keys_from_options(emap)
+                match emap.get("labels") {
+                  Some(Array(elabels)) =>
+                    for label in elabels {
+                      match label {
+                        Object(lmap) => strip_keys_from_options(lmap)
+                        _ => ()
+                      }
+                    }
+                  _ => ()
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+fn hex_digit(n : Int32) -> Char {
+  let digits = "0123456789abcdef".to_array()
+  digits[n & 0xF]
+}
+
+///|
+fn encode_moon_string_literal(s : String) -> String {
+  let buf = StringBuilder()
+  buf.write_char('"')
+  for ch in s {
+    match ch {
+      '\\' => buf.write_string("\\\\")
+      '"' => buf.write_string("\\\"")
+      '\n' => buf.write_string("\\n")
+      '\r' => buf.write_string("\\r")
+      '\t' => buf.write_string("\\t")
+      _ => {
+        let code = ch.to_int()
+        if code < 0x20 {
+          buf.write_string("\\u{")
+          buf.write_char(hex_digit(code >> 4))
+          buf.write_char(hex_digit(code))
+          buf.write_string("}")
+        } else {
+          buf.write_char(ch)
+        }
+      }
+    }
+  }
+  buf.write_char('"')
+  buf.to_string()
+}
+
+///|
+async fn write_moon_json_case_input(
+  case_input_path : String,
+  input_graph : Json,
+) -> Unit {
+  let input_json = input_graph.stringify()
+  let literal = encode_moon_string_literal(input_json)
+  let content = "///|\nfn case_input_graph_json() -> String {\n  \{literal}\n}\n"
+  @fs.write_text(case_input_path, content, create_mode=CreateOrTruncate)
+}
+
+///|
+async fn write_moon_text_case_input(
+  case_input_path : String,
+  input_text : String,
+) -> Unit {
+  let literal = encode_moon_string_literal(input_text)
+  let content = "///|\nfn case_input_graph_text() -> String {\n  \{literal}\n}\n"
+  @fs.write_text(case_input_path, content, create_mode=CreateOrTruncate)
+}
+
+///|
+async fn run_cmd(
+  program : String,
+  args : Array[String],
+  cwd : String,
+  extra_env? : Map[String, String],
+) -> (Int32, String) {
+  let res = match extra_env {
+    Some(env) =>
+      @process.run(
+        program,
+        args,
+        extra_env=env,
+        cwd~,
+        stdout=Collect,
+        stderr=DuplicateStdout,
+        accepted_exit_code=fn(_) { true },
+      )
+    None =>
+      @process.run(
+        program,
+        args,
+        cwd~,
+        stdout=Collect,
+        stderr=DuplicateStdout,
+        accepted_exit_code=fn(_) { true },
+      )
+  }
+  let out = res.stdout_text() catch { _ => "" }
+  (res.exit_code, out)
+}
+
+///|
+fn extract_json_from_output(output : String) -> Json raise {
+  let lines : Array[String] = []
+  for part in output.split("\n") {
+    let trimmed = part.trim().to_owned()
+    if trimmed.length() > 0 {
+      lines.push(trimmed)
+    }
+  }
+  let mut i = lines.length() - 1
+  while i >= 0 {
+    let line = lines[i]
+    if line.has_prefix("{") && line.has_suffix("}") {
+      return @json.parse(line)
+    }
+    i = i - 1
+  }
+  fail("No JSON object line found in output.")
+}
+
+///|
+async fn run_moon_case(
+  repo_root : String,
+  moon_target_root : String,
+  package_path : String,
+) -> (Bool, Json, String?) {
+  let (code, out) = run_cmd(
+    "moon",
+    ["run", package_path, "--target-dir", moon_target_root],
+    repo_root,
+  )
+  if code != 0 {
+    return (false, Json::empty_object(), Some(out.trim().to_owned()))
+  }
+  let parsed = extract_json_from_output(out) catch {
+    err =>
+      return (
+        false,
+        Json::empty_object(),
+        Some("moon output parse failed: \{err}"),
+      )
+  }
+  match parsed {
+    Object(map) =>
+      match map.get("_moon_error") {
+        Some(String(err_msg)) =>
+          return (false, Json::empty_object(), Some(err_msg))
+        _ => ()
+      }
+    _ => ()
+  }
+  (true, parsed, None)
+}
+
+///|
+async fn run_elkjs_case(
+  input_graph : Json,
+  elkjs_module_path : String,
+) -> (Bool, Json, String?) {
+  let node_script = "const ELK = require(process.env.ELKJS_MODULE);" +
+    "const elk = new ELK();" +
+    "const graph = JSON.parse(process.env.INPUT_JSON);" +
+    "elk.layout(graph)" +
+    ".then((result) => { console.log(JSON.stringify(result)); })" +
+    ".catch((err) => { console.error(err && err.stack ? err.stack : String(err)); process.exit(1); });"
+  let env : Map[String, String] = Map([])
+  env["ELKJS_MODULE"] = elkjs_module_path
+  env["INPUT_JSON"] = input_graph.stringify()
+  let (code, out) = run_cmd("node", ["-e", node_script], ".", extra_env=env)
+  if code != 0 {
+    return (false, Json::empty_object(), Some(out.trim().to_owned()))
+  }
+  let parsed = extract_json_from_output(out) catch {
+    err =>
+      return (
+        false,
+        Json::empty_object(),
+        Some("elkjs output parse failed: \{err}"),
+      )
+  }
+  (true, parsed, None)
+}
+
+///|
+fn classify_error(err : String?) -> String {
+  match err {
+    None => "none"
+    Some(msg) => {
+      let lowered = msg.to_lower()
+      if lowered.contains("algorithm") &&
+        (
+          lowered.contains("not found") ||
+          lowered.contains("unsupported") ||
+          lowered.contains("unsupportedconfigurationexception") ||
+          lowered.contains("no layout provider")
+        ) {
+        "algorithm_not_found"
+      } else if lowered.contains("json") && lowered.contains("parse") {
+        "json_parse_error"
+      } else {
+        "other_error"
+      }
+    }
+  }
+}
+
+///|
+fn round6(v : Double) -> Double {
+  let r = (v * 1_000_000.0).round() / 1_000_000.0
+  if r == 0.0 {
+    0.0
+  } else {
+    r
+  }
+}
+
+///|
+fn canonical_json_string(value : Json) -> String {
+  match value {
+    Null => "null"
+    True => "true"
+    False => "false"
+    Number(d, ..) => Json::number(round6(d)).stringify()
+    String(s) => Json::string(s).stringify()
+    Array(items) => {
+      let buf = StringBuilder()
+      buf.write_char('[')
+      for i, item in items {
+        if i > 0 {
+          buf.write_char(',')
+        }
+        buf.write_string(canonical_json_string(item))
+      }
+      buf.write_char(']')
+      buf.to_string()
+    }
+    Object(map) => {
+      let keys : Array[String] = []
+      for k, _ in map {
+        keys.push(k)
+      }
+      keys.sort_by(String::lexical_compare)
+      let buf = StringBuilder()
+      buf.write_char('{')
+      for i, k in keys {
+        if i > 0 {
+          buf.write_char(',')
+        }
+        buf.write_string(Json::string(k).stringify())
+        buf.write_char(':')
+        buf.write_string(canonical_json_string(map[k]))
+      }
+      buf.write_char('}')
+      buf.to_string()
+    }
+  }
+}
+
+///|
+fn sort_key_for_item(item : Json) -> String {
+  match item {
+    Object(map) =>
+      match map.get("id") {
+        Some(String(id)) => "id:\{id}"
+        Some(other) => "id:\{canonical_json_string(other)}"
+        None => canonical_json_string(item)
+      }
+    _ => canonical_json_string(item)
+  }
+}
+
+///|
+fn is_sortable_parent(parent_key : String?) -> Bool {
+  match parent_key {
+    Some("children")
+    | Some("edges")
+    | Some("ports")
+    | Some("labels")
+    | Some("sections")
+    | Some("bendPoints") => true
+    _ => false
+  }
+}
+
+///|
+fn normalize_json(value : Json, parent_key : String?) -> Json {
+  match value {
+    Number(d, ..) => Json::number(round6(d))
+    Array(items) => {
+      let normalized : Array[Json] = []
+      for item in items {
+        normalized.push(normalize_json(item, parent_key))
+      }
+      if is_sortable_parent(parent_key) {
+        normalized.sort_by(fn(a, b) {
+          sort_key_for_item(a).lexical_compare(sort_key_for_item(b))
+        })
+      }
+      Json::array(normalized)
+    }
+    Object(map) => {
+      let out : Map[String, Json] = Map([])
+      for key, child in map {
+        if key == "$H" {
+          continue
+        }
+        out[key] = normalize_json(child, Some(key))
+      }
+      Json::object(out)
+    }
+    _ => value
+  }
+}
+
+///|
+fn join_strings(items : Array[String], sep : String) -> String {
+  let buf = StringBuilder()
+  for i, item in items {
+    if i > 0 {
+      buf.write_string(sep)
+    }
+    buf.write_string(item)
+  }
+  buf.to_string()
+}
+
+///|
+fn first_diff_path(left : Json, right : Json, path : String) -> String? {
+  match (left, right) {
+    (Null, Null) => None
+    (True, True) | (False, False) => None
+    (Number(a, ..), Number(b, ..)) =>
+      if round6(a) != round6(b) {
+        Some(path)
+      } else {
+        None
+      }
+    (String(a), String(b)) => if a != b { Some(path) } else { None }
+    (Array(la), Array(ra)) => {
+      if la.length() != ra.length() {
+        return Some(path)
+      }
+      for i = 0; i < la.length(); i = i + 1 {
+        match first_diff_path(la[i], ra[i], "\{path}[\{i}]") {
+          Some(diff) => return Some(diff)
+          None => ()
+        }
+      }
+      None
+    }
+    (Object(lm), Object(rm)) => {
+      let missing_left : Array[String] = []
+      for k, _ in rm {
+        if !lm.contains(k) {
+          missing_left.push(k)
+        }
+      }
+      let missing_right : Array[String] = []
+      let left_keys : Array[String] = []
+      for k, _ in lm {
+        left_keys.push(k)
+        if !rm.contains(k) {
+          missing_right.push(k)
+        }
+      }
+      if missing_left.length() > 0 {
+        missing_left.sort_by(String::lexical_compare)
+        let joined = join_strings(missing_left, ",")
+        return Some("\{path}.missing_left:\{joined}")
+      }
+      if missing_right.length() > 0 {
+        missing_right.sort_by(String::lexical_compare)
+        let joined = join_strings(missing_right, ",")
+        return Some("\{path}.missing_right:\{joined}")
+      }
+      left_keys.sort_by(String::lexical_compare)
+      for k in left_keys {
+        match first_diff_path(lm[k], rm[k], "\{path}.\{k}") {
+          Some(diff) => return Some(diff)
+          None => ()
+        }
+      }
+      None
+    }
+    _ => Some(path)
+  }
+}
+
+///|
+fn as_float(value : Json?) -> Double {
+  match value {
+    Some(Number(d, ..)) => round6(d)
+    _ => 0.0
+  }
+}
+
+///|
+fn as_string_list(value : Json?) -> Array[String] {
+  let result : Array[String] = []
+  match value {
+    Some(Array(items)) =>
+      for item in items {
+        match item {
+          String(s) => result.push(s)
+          Number(d, ..) => result.push(d.to_int().to_string())
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  result
+}
+
+///|
+fn json_id_or_default(map : Map[String, Json], fallback : String) -> String {
+  match map.get("id") {
+    Some(String(s)) => s
+    Some(Null) | None => fallback
+    Some(Number(d, ..)) => d.to_string()
+    Some(other) => other.stringify()
+  }
+}
+
+///|
+fn edge_sections_signature(edge : Map[String, Json]) -> Array[SectionSig] {
+  let out : Array[SectionSig] = []
+  match edge.get("sections") {
+    Some(Array(sections)) =>
+      for section in sections {
+        match section {
+          Object(smap) => {
+            let start_pt = match smap.get("startPoint") {
+              Some(Object(p)) =>
+                { x: as_float(p.get("x")), y: as_float(p.get("y")), }
+              _ => { x: 0.0, y: 0.0, }
+            }
+            let end_pt = match smap.get("endPoint") {
+              Some(Object(p)) =>
+                { x: as_float(p.get("x")), y: as_float(p.get("y")), }
+              _ => { x: 0.0, y: 0.0, }
+            }
+            let bends : Array[Point2D] = []
+            match smap.get("bendPoints") {
+              Some(Array(raw_bends)) =>
+                for bp in raw_bends {
+                  match bp {
+                    Object(bmap) =>
+                      bends.push({
+                        x: as_float(bmap.get("x")),
+                        y: as_float(bmap.get("y")),
+                      })
+                    _ => ()
+                  }
+                }
+              _ => ()
+            }
+            out.push({ start: start_pt, end: end_pt, bends, })
+          }
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
+fn walk_geometry_node(
+  node : Json,
+  parent_id : String?,
+  nodes : Map[String, NodeGeom],
+  ports : Map[String, NodeGeom],
+  labels : Map[String, LabelGeom],
+  edges : Map[String, EdgeGeom],
+) -> Unit {
+  match node {
+    Object(map) => {
+      let node_id = json_id_or_default(map, "None")
+      nodes[node_id] = {
+        parent: parent_id,
+        x: as_float(map.get("x")),
+        y: as_float(map.get("y")),
+        w: as_float(map.get("width")),
+        h: as_float(map.get("height")),
+      }
+      match map.get("labels") {
+        Some(Array(node_labels)) =>
+          for label in node_labels {
+            match label {
+              Object(lmap) => {
+                let label_id = json_id_or_default(
+                  lmap,
+                  "\{node_id}#label@\{labels.length()}",
+                )
+                labels[label_id] = {
+                  owner: node_id,
+                  x: as_float(lmap.get("x")),
+                  y: as_float(lmap.get("y")),
+                  w: as_float(lmap.get("width")),
+                  h: as_float(lmap.get("height")),
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+      match map.get("ports") {
+        Some(Array(node_ports)) =>
+          for port in node_ports {
+            match port {
+              Object(pmap) => {
+                let port_id = json_id_or_default(pmap, "None")
+                ports[port_id] = {
+                  parent: Some(node_id),
+                  x: as_float(pmap.get("x")),
+                  y: as_float(pmap.get("y")),
+                  w: as_float(pmap.get("width")),
+                  h: as_float(pmap.get("height")),
+                }
+                match pmap.get("labels") {
+                  Some(Array(port_labels)) =>
+                    for label in port_labels {
+                      match label {
+                        Object(lmap) => {
+                          let label_id = json_id_or_default(
+                            lmap,
+                            "\{port_id}#label@\{labels.length()}",
+                          )
+                          labels[label_id] = {
+                            owner: port_id,
+                            x: as_float(lmap.get("x")),
+                            y: as_float(lmap.get("y")),
+                            w: as_float(lmap.get("width")),
+                            h: as_float(lmap.get("height")),
+                          }
+                        }
+                        _ => ()
+                      }
+                    }
+                  _ => ()
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+      match map.get("edges") {
+        Some(Array(node_edges)) =>
+          for edge in node_edges {
+            match edge {
+              Object(emap) => {
+                let edge_id = json_id_or_default(
+                  emap,
+                  "\{node_id}#edge@\{edges.length()}",
+                )
+                let sources = as_string_list(emap.get("sources"))
+                sources.sort_by(String::lexical_compare)
+                let targets = as_string_list(emap.get("targets"))
+                targets.sort_by(String::lexical_compare)
+                edges[edge_id] = {
+                  owner: node_id,
+                  sources,
+                  targets,
+                  sections: edge_sections_signature(emap),
+                }
+                match emap.get("labels") {
+                  Some(Array(edge_labels)) =>
+                    for label in edge_labels {
+                      match label {
+                        Object(lmap) => {
+                          let label_id = json_id_or_default(
+                            lmap,
+                            "\{edge_id}#label@\{labels.length()}",
+                          )
+                          labels[label_id] = {
+                            owner: edge_id,
+                            x: as_float(lmap.get("x")),
+                            y: as_float(lmap.get("y")),
+                            w: as_float(lmap.get("width")),
+                            h: as_float(lmap.get("height")),
+                          }
+                        }
+                        _ => ()
+                      }
+                    }
+                  _ => ()
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+      match map.get("children") {
+        Some(Array(children)) =>
+          for child in children {
+            walk_geometry_node(
+              child,
+              Some(node_id),
+              nodes,
+              ports,
+              labels,
+              edges,
+            )
+          }
+        _ => ()
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+fn geometry_signature(graph : Json) -> GeometrySignature {
+  let nodes : Map[String, NodeGeom] = Map([])
+  let ports : Map[String, NodeGeom] = Map([])
+  let labels : Map[String, LabelGeom] = Map([])
+  let edges : Map[String, EdgeGeom] = Map([])
+  walk_geometry_node(graph, None, nodes, ports, labels, edges)
+  { nodes, ports, labels, edges, }
+}
+
+///|
+fn empty_edge_routing_stats() -> EdgeRoutingStats {
+  {
+    missing_edge_mismatch: 0,
+    section_count_mismatch: 0,
+    start_anchor_mismatch: 0,
+    end_anchor_mismatch: 0,
+    bendpoint_count_mismatch: 0,
+    bendpoint_coord_mismatch: 0,
+  }
+}
+
+///|
+fn edge_routing_stats(
+  moon_graph : Json,
+  elkjs_graph : Json,
+) -> EdgeRoutingStats {
+  let moon_edges = geometry_signature(moon_graph).edges
+  let elk_edges = geometry_signature(elkjs_graph).edges
+  let stats = empty_edge_routing_stats()
+  let all_ids : Array[String] = []
+  let seen : Map[String, Bool] = Map([])
+  for k, _ in moon_edges {
+    seen[k] = true
+    all_ids.push(k)
+  }
+  for k, _ in elk_edges {
+    if !seen.contains(k) {
+      seen[k] = true
+      all_ids.push(k)
+    }
+  }
+  all_ids.sort_by(String::lexical_compare)
+  for edge_id in all_ids {
+    match (moon_edges.get(edge_id), elk_edges.get(edge_id)) {
+      (Some(me), Some(ee)) => {
+        if me.sections.length() != ee.sections.length() {
+          stats.section_count_mismatch = stats.section_count_mismatch + 1
+        }
+        let min_sec = if me.sections.length() < ee.sections.length() {
+          me.sections.length()
+        } else {
+          ee.sections.length()
+        }
+        for s = 0; s < min_sec; s = s + 1 {
+          let ms = me.sections[s]
+          let es = ee.sections[s]
+          if ms.start != es.start {
+            stats.start_anchor_mismatch = stats.start_anchor_mismatch + 1
+          }
+          if ms.end != es.end {
+            stats.end_anchor_mismatch = stats.end_anchor_mismatch + 1
+          }
+          if ms.bends.length() != es.bends.length() {
+            stats.bendpoint_count_mismatch = stats.bendpoint_count_mismatch + 1
+          } else {
+            for b = 0; b < ms.bends.length(); b = b + 1 {
+              if ms.bends[b] != es.bends[b] {
+                stats.bendpoint_coord_mismatch = stats.bendpoint_coord_mismatch +
+                  1
+              }
+            }
+          }
+        }
+      }
+      _ => stats.missing_edge_mismatch = stats.missing_edge_mismatch + 1
+    }
+  }
+  stats
+}
+
+///|
+fn edge_routing_matched(stats : EdgeRoutingStats) -> Bool {
+  stats.missing_edge_mismatch == 0 &&
+  stats.section_count_mismatch == 0 &&
+  stats.start_anchor_mismatch == 0 &&
+  stats.end_anchor_mismatch == 0 &&
+  stats.bendpoint_count_mismatch == 0 &&
+  stats.bendpoint_coord_mismatch == 0
+}
+
+///|
+fn edge_routing_stats_to_json(stats : EdgeRoutingStats) -> Json {
+  j_obj([
+    ("missing_edge_mismatch", j_num(stats.missing_edge_mismatch)),
+    ("section_count_mismatch", j_num(stats.section_count_mismatch)),
+    ("start_anchor_mismatch", j_num(stats.start_anchor_mismatch)),
+    ("end_anchor_mismatch", j_num(stats.end_anchor_mismatch)),
+    ("bendpoint_count_mismatch", j_num(stats.bendpoint_count_mismatch)),
+    ("bendpoint_coord_mismatch", j_num(stats.bendpoint_coord_mismatch)),
+  ])
+}
+
+///|
+fn is_alnum(ch : Char) -> Bool {
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= '0' && ch <= '9')
+}
+
+///|
+fn sanitize_case_name(case_name : String) -> String {
+  let buf = StringBuilder()
+  for ch in case_name {
+    if is_alnum(ch) || ch == '-' || ch == '_' || ch == '.' {
+      buf.write_char(ch)
+    } else {
+      buf.write_char('_')
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn is_packing_like(algorithm : String) -> Bool {
+  match algorithm {
+    "rectpacking"
+    | "sporeOverlap"
+    | "sporeCompaction"
+    | "box"
+    | "random"
+    | "fixed"
+    | "vertiflex" => true
+    _ => false
+  }
+}
+
+///|
+fn static_case_for_algorithm(algorithm : String) -> Json {
+  if algorithm == "mrtree" {
+    return j_obj([
+      ("id", j_str("root")),
+      (
+        "children",
+        j_arr([
+          j_obj([
+            ("id", j_str("n1")),
+            ("width", j_num(40)),
+            ("height", j_num(30)),
+          ]),
+          j_obj([
+            ("id", j_str("n2")),
+            ("width", j_num(40)),
+            ("height", j_num(30)),
+          ]),
+          j_obj([
+            ("id", j_str("n3")),
+            ("width", j_num(40)),
+            ("height", j_num(30)),
+          ]),
+        ]),
+      ),
+      (
+        "edges",
+        j_arr([
+          j_obj([
+            ("id", j_str("e1")),
+            ("sources", j_arr([j_str("n1")])),
+            ("targets", j_arr([j_str("n2")])),
+          ]),
+          j_obj([
+            ("id", j_str("e2")),
+            ("sources", j_arr([j_str("n1")])),
+            ("targets", j_arr([j_str("n3")])),
+          ]),
+        ]),
+      ),
+    ])
+  }
+  if is_packing_like(algorithm) {
+    let pairs : Array[(String, Json)] = [
+      ("id", j_str("root")),
+      (
+        "children",
+        j_arr([
+          j_obj([
+            ("id", j_str("n1")),
+            ("width", j_num(70)),
+            ("height", j_num(30)),
+          ]),
+          j_obj([
+            ("id", j_str("n2")),
+            ("width", j_num(60)),
+            ("height", j_num(50)),
+          ]),
+          j_obj([
+            ("id", j_str("n3")),
+            ("width", j_num(45)),
+            ("height", j_num(25)),
+          ]),
+        ]),
+      ),
+    ]
+    if algorithm == "random" {
+      pairs.push(
+        ("layoutOptions", j_obj([("org.eclipse.elk.randomSeed", j_num(1))])),
+      )
+    }
+    return j_obj(pairs)
+  }
+  j_obj([
+    ("id", j_str("root")),
+    (
+      "children",
+      j_arr([
+        j_obj([("id", j_str("n1")), ("width", j_num(60)), ("height", j_num(30))]),
+        j_obj([("id", j_str("n2")), ("width", j_num(60)), ("height", j_num(30))]),
+        j_obj([("id", j_str("n3")), ("width", j_num(60)), ("height", j_num(30))]),
+      ]),
+    ),
+    (
+      "edges",
+      j_arr([
+        j_obj([
+          ("id", j_str("e1")),
+          ("sources", j_arr([j_str("n1")])),
+          ("targets", j_arr([j_str("n2")])),
+        ]),
+        j_obj([
+          ("id", j_str("e2")),
+          ("sources", j_arr([j_str("n2")])),
+          ("targets", j_arr([j_str("n3")])),
+        ]),
+      ]),
+    ),
+  ])
+}
+
+///|
+fn rng_randint(rng : @random.Rand, lo : Int32, hi : Int32) -> Int32 {
+  lo + rng.int(limit=hi - lo + 1)
+}
+
+///|
+fn[T] rng_choice(rng : @random.Rand, items : Array[T]) -> T {
+  items[rng.int(limit=items.length())]
+}
+
+///|
+fn random_case_for_algorithm(
+  case_name : String,
+  algorithm : String,
+  rng : @random.Rand,
+) -> Json {
+  let node_count = rng_randint(rng, 2, 8)
+  let children : Array[Json] = []
+  for i = 0; i < node_count; i = i + 1 {
+    children.push(
+      j_obj([
+        ("id", j_str("n\{i}")),
+        ("width", j_num(rng_randint(rng, 20, 120))),
+        ("height", j_num(rng_randint(rng, 20, 90))),
+      ]),
+    )
+  }
+  if is_packing_like(algorithm) {
+    let pairs : Array[(String, Json)] = [
+      ("id", j_str(case_name)),
+      ("children", j_arr(children)),
+    ]
+    if algorithm == "random" {
+      pairs.push(
+        ("layoutOptions", j_obj([("org.eclipse.elk.randomSeed", j_num(1))])),
+      )
+    }
+    return j_obj(pairs)
+  }
+  let edges : Array[Json] = []
+  let mut edge_index = 0
+  for i = 0; i < node_count; i = i + 1 {
+    for j = i + 1; j < node_count; j = j + 1 {
+      if rng.double() < 0.3 {
+        edges.push(
+          j_obj([
+            ("id", j_str("e\{edge_index}")),
+            ("sources", j_arr([j_str("n\{i}")])),
+            ("targets", j_arr([j_str("n\{j}")])),
+          ]),
+        )
+        edge_index = edge_index + 1
+      }
+    }
+  }
+  if edges.length() == 0 && node_count >= 2 {
+    edges.push(
+      j_obj([
+        ("id", j_str("e0")),
+        ("sources", j_arr([j_str("n0")])),
+        ("targets", j_arr([j_str("n\{node_count - 1}")])),
+      ]),
+    )
+  }
+  let pairs : Array[(String, Json)] = [
+    ("id", j_str(case_name)),
+    ("children", j_arr(children)),
+    ("edges", j_arr(edges)),
+  ]
+  if algorithm == "layered" {
+    let spacing = rng_choice(rng, [20, 30, 40, 50])
+    pairs.push(
+      (
+        "layoutOptions",
+        j_obj([
+          ("elk.direction", j_str(rng_choice(rng, layered_directions))),
+          (
+            "elk.layered.spacing.nodeNodeBetweenLayers",
+            j_str(spacing.to_string()),
+          ),
+        ]),
+      ),
+    )
+  }
+  j_obj(pairs)
+}
+
+///|
+fn layered_rich_random_case(case_name : String, rng : @random.Rand) -> Json {
+  let direction = rng_choice(rng, layered_directions)
+  let hierarchy = rng_choice(rng, ["INCLUDE_CHILDREN", "SEPARATE_CHILDREN"])
+  let congruency = rng_choice(rng, ["READING_DIRECTION", "ROTATION"])
+  let routing = rng_choice(rng, layered_edge_routings)
+  let between_layers = rng_choice(rng, [20, 30, 40, 50, 70])
+  let edge_node = rng_choice(rng, [20, 30, 40, 50])
+
+  let node_count = rng_randint(rng, 3, 7)
+  let children : Array[Json] = []
+  let endpoint_ids : Array[String] = []
+
+  for i = 0; i < node_count; i = i + 1 {
+    let node_id = "n\{i}"
+    let width = rng_randint(rng, 60, 220)
+    let height = rng_randint(rng, 50, 180)
+    let constraint = rng_choice(rng, layered_port_constraints)
+    let ports : Array[Json] = []
+    let port_count = rng_randint(rng, 1, 3)
+    for port_index = 0; port_index < port_count; port_index = port_index + 1 {
+      let port_id = "\{node_id}.p\{port_index}"
+      let py = (port_index + 1) * height / (port_count + 1)
+      ports.push(
+        j_obj([
+          ("id", j_str(port_id)),
+          ("y", j_num(py)),
+          (
+            "layoutOptions",
+            j_obj([
+              ("elk.port.side", j_str(rng_choice(rng, layered_port_sides))),
+            ]),
+          ),
+        ]),
+      )
+      endpoint_ids.push(port_id)
+    }
+    children.push(
+      j_obj([
+        ("id", j_str(node_id)),
+        ("width", j_num(width)),
+        ("height", j_num(height)),
+        ("layoutOptions", j_obj([("elk.portConstraints", j_str(constraint))])),
+        ("ports", j_arr(ports)),
+      ]),
+    )
+  }
+
+  if endpoint_ids.length() < 2 {
+    endpoint_ids.clear()
+    endpoint_ids.push("n0.p0")
+    endpoint_ids.push("n1.p0")
+  }
+
+  let min_edges = if node_count - 1 > 2 { node_count - 1 } else { 2 }
+  let edge_count = rng_randint(rng, min_edges, node_count * 2)
+  let seen_pairs : Map[String, Bool] = Map([])
+  let edges : Array[Json] = []
+  for edge_index = 0; edge_index < edge_count; edge_index = edge_index + 1 {
+    let mut source = rng_choice(rng, endpoint_ids)
+    let mut target = rng_choice(rng, endpoint_ids)
+    let mut tries = 0
+    while (source == target || seen_pairs.contains("\{source}->\{target}")) &&
+          tries < 6 {
+      source = rng_choice(rng, endpoint_ids)
+      target = rng_choice(rng, endpoint_ids)
+      tries = tries + 1
+    }
+    seen_pairs["\{source}->\{target}"] = true
+    edges.push(
+      j_obj([
+        ("id", j_str("e\{edge_index}")),
+        ("sources", j_arr([j_str(source)])),
+        ("targets", j_arr([j_str(target)])),
+      ]),
+    )
+  }
+
+  j_obj([
+    ("id", j_str(case_name)),
+    (
+      "layoutOptions",
+      j_obj([
+        ("elk.direction", j_str(direction)),
+        ("elk.hierarchyHandling", j_str(hierarchy)),
+        ("elk.layered.directionCongruency", j_str(congruency)),
+        ("elk.edgeRouting", j_str(routing)),
+        (
+          "elk.layered.spacing.nodeNodeBetweenLayers",
+          j_str(between_layers.to_string()),
+        ),
+        ("elk.spacing.edgeNode", j_str(edge_node.to_string())),
+      ]),
+    ),
+    ("children", j_arr(children)),
+    ("edges", j_arr(edges)),
+  ])
+}
+
+///|
+fn build_curated_parity_cases() -> Array[DiffCase] {
+  [
+    {
+      name: "curated_layered_empty_root_id",
+      category: "curated",
+      algorithm: "layered",
+      source: "curated:layered_empty_root_id",
+      input_graph: j_obj([
+        ("id", j_str("")),
+        (
+          "children",
+          j_arr([
+            j_obj([
+              ("id", j_str("n1")),
+              ("width", j_num(60)),
+              ("height", j_num(30)),
+            ]),
+            j_obj([
+              ("id", j_str("n2")),
+              ("width", j_num(60)),
+              ("height", j_num(30)),
+            ]),
+          ]),
+        ),
+        (
+          "edges",
+          j_arr([
+            j_obj([
+              ("id", j_str("e0")),
+              ("sources", j_arr([j_str("n1")])),
+              ("targets", j_arr([j_str("n2")])),
+            ]),
+          ]),
+        ),
+      ]),
+    },
+    {
+      name: "curated_layered_down_fixedpos_eastwest_ports",
+      category: "curated",
+      algorithm: "layered",
+      source: "curated:layered_down_fixedpos_eastwest_ports",
+      input_graph: j_obj([
+        ("id", j_str("diagram")),
+        (
+          "layoutOptions",
+          j_obj([
+            ("elk.algorithm", j_str("layered")),
+            ("elk.direction", j_str("DOWN")),
+            ("elk.hierarchyHandling", j_str("INCLUDE_CHILDREN")),
+            ("elk.layered.nodePlacement.bk.fixedAlignment", j_str("BALANCED")),
+            ("elk.layered.cycleBreaking.strategy", j_str("GREEDY_MODEL_ORDER")),
+            ("elk.layered.thoroughness", j_num(8)),
+            ("elk.layered.spacing.edgeEdgeBetweenLayers", j_num(50)),
+            ("elk.spacing.edgeNode", j_num(40)),
+            ("elk.nodeSize.constraints", j_str("MINIMUM_SIZE")),
+            ("elk.contentAlignment", j_str("H_CENTER V_CENTER")),
+            ("spacing.nodeNodeBetweenLayers", j_num(70)),
+            ("spacing.edgeNodeBetweenLayers", j_num(40)),
+            ("elk.spacing.nodeSelfLoop", j_num(50)),
+          ]),
+        ),
+        (
+          "children",
+          j_arr([
+            j_obj([
+              ("id", j_str("users")),
+              ("width", j_num(304)),
+              ("height", j_num(180)),
+              (
+                "layoutOptions",
+                j_obj([("elk.portConstraints", j_str("FIXED_POS"))]),
+              ),
+              (
+                "ports",
+                j_arr([
+                  j_obj([
+                    ("id", j_str("users.id.src")),
+                    ("y", j_num(54)),
+                    ("layoutOptions", j_obj([("elk.port.side", j_str("EAST"))])),
+                  ]),
+                  j_obj([
+                    ("id", j_str("users.id.dst")),
+                    ("y", j_num(54)),
+                    ("layoutOptions", j_obj([("elk.port.side", j_str("WEST"))])),
+                  ]),
+                ]),
+              ),
+            ]),
+            j_obj([
+              ("id", j_str("posts")),
+              ("width", j_num(280)),
+              ("height", j_num(216)),
+              (
+                "layoutOptions",
+                j_obj([("elk.portConstraints", j_str("FIXED_POS"))]),
+              ),
+              (
+                "ports",
+                j_arr([
+                  j_obj([
+                    ("id", j_str("posts.id.src")),
+                    ("y", j_num(54)),
+                    ("layoutOptions", j_obj([("elk.port.side", j_str("EAST"))])),
+                  ]),
+                  j_obj([
+                    ("id", j_str("posts.user_id.dst")),
+                    ("y", j_num(90)),
+                    ("layoutOptions", j_obj([("elk.port.side", j_str("WEST"))])),
+                  ]),
+                ]),
+              ),
+            ]),
+            j_obj([
+              ("id", j_str("comments")),
+              ("width", j_num(187)),
+              ("height", j_num(180)),
+              (
+                "layoutOptions",
+                j_obj([("elk.portConstraints", j_str("FIXED_POS"))]),
+              ),
+              (
+                "ports",
+                j_arr([
+                  j_obj([
+                    ("id", j_str("comments.post_id.dst")),
+                    ("y", j_num(90)),
+                    ("layoutOptions", j_obj([("elk.port.side", j_str("WEST"))])),
+                  ]),
+                  j_obj([
+                    ("id", j_str("comments.user_id.dst")),
+                    ("y", j_num(126)),
+                    ("layoutOptions", j_obj([("elk.port.side", j_str("WEST"))])),
+                  ]),
+                ]),
+              ),
+            ]),
+          ]),
+        ),
+        (
+          "edges",
+          j_arr([
+            j_obj([
+              ("id", j_str("e:0")),
+              ("sources", j_arr([j_str("users.id.src")])),
+              ("targets", j_arr([j_str("posts.user_id.dst")])),
+            ]),
+            j_obj([
+              ("id", j_str("e:1")),
+              ("sources", j_arr([j_str("posts.id.src")])),
+              ("targets", j_arr([j_str("comments.post_id.dst")])),
+            ]),
+            j_obj([
+              ("id", j_str("e:2")),
+              ("sources", j_arr([j_str("users.id.src")])),
+              ("targets", j_arr([j_str("comments.user_id.dst")])),
+            ]),
+          ]),
+        ),
+      ]),
+    },
+  ]
+}
+
+///|
+fn build_static_cases(include_algorithms : Array[String]) -> Array[DiffCase] {
+  let out : Array[DiffCase] = []
+  for algorithm in include_algorithms {
+    out.push({
+      name: "static_\{algorithm}",
+      category: "static",
+      algorithm,
+      source: "static",
+      input_graph: static_case_for_algorithm(algorithm),
+    })
+  }
+  out
+}
+
+///|
+fn pad_zero(n : Int32, width : Int32) -> String {
+  let s = n.to_string()
+  if s.length() >= width {
+    return s
+  }
+  let buf = StringBuilder()
+  for _ in 0..<(width - s.length()) {
+    buf.write_char('0')
+  }
+  buf.write_string(s)
+  buf.to_string()
+}
+
+///|
+fn build_random_cases(
+  include_algorithms : Array[String],
+  random_case_count : Int32,
+  seed : Int32,
+  layered_rich_ratio : Double,
+) -> Array[DiffCase] {
+  let out : Array[DiffCase] = []
+  if random_case_count <= 0 {
+    return out
+  }
+  let rng = @random.Rand::pcg(
+    seed.to_int64().reinterpret_as_uint64(),
+    0xda3e39cb94b95bdbUL,
+  )
+  let normalized_ratio = if layered_rich_ratio < 0.0 {
+    0.0
+  } else if layered_rich_ratio > 1.0 {
+    1.0
+  } else {
+    layered_rich_ratio
+  }
+  for algorithm in include_algorithms {
+    for i = 0; i < random_case_count; i = i + 1 {
+      let case_name = "random_\{algorithm}_\{pad_zero(i, 3)}"
+      let input_graph = if algorithm == "layered" &&
+        rng.double() < normalized_ratio {
+        layered_rich_random_case(case_name, rng)
+      } else {
+        random_case_for_algorithm(case_name, algorithm, rng)
+      }
+      out.push({
+        name: case_name,
+        category: "random",
+        algorithm,
+        source: "random",
+        input_graph,
+      })
+    }
+  }
+  out
+}
+
+///|
+async fn load_json_graph(file_path : String) -> Json {
+  let text = @fs.read_text(file_path)
+  let parsed = @json.parse(text)
+  match parsed {
+    Object(_) => parsed
+    _ => fail("Top-level JSON graph must be object.")
+  }
+}
+
+///|
+async fn run_elkt_to_json(
+  repo_root : String,
+  moon_target_root : String,
+  elkt_case_input_path : String,
+  input_text : String,
+) -> (Bool, Json, String?) {
+  write_moon_text_case_input(elkt_case_input_path, input_text)
+  run_moon_case(repo_root, moon_target_root, "src/diff/elkt_to_json_runner")
+}
+
+///|
+fn rel_or_full(full_path : String, root : String) -> String {
+  let clean_root = if root.has_suffix("/") {
+    root[0:root.length() - 1].to_owned()
+  } else {
+    root
+  }
+  let prefix = clean_root + "/"
+  if full_path.has_prefix(prefix) {
+    full_path[prefix.length():].to_owned()
+  } else {
+    full_path
+  }
+}
+
+///|
+async fn case_from_file(
+  repo_root : String,
+  file_path : String,
+  algorithm_hint : String?,
+  category : String,
+  source : String,
+  moon_target_root : String,
+  elkt_case_input_path : String,
+  elkt_cache : Map[String, (Bool, Json, String?)],
+) -> (DiffCase?, String?) {
+  let lower = file_path.to_lower()
+  let graph : Json = if lower.has_suffix(".json") {
+    load_json_graph(file_path) catch {
+      err => return (None, Some(err.to_string()))
+    }
+  } else if lower.has_suffix(".elkt") {
+    let cache_key = @path.Path(file_path).resolve().to_string()
+    let cached = match elkt_cache.get(cache_key) {
+      Some(v) => v
+      None => {
+        let content = @fs.read_text(file_path) catch {
+          err => return (None, Some(err.to_string()))
+        }
+        let target = @path.Path(moon_target_root)
+          .join(@path.Path("elkt_convert"))
+          .to_string()
+        let converted = run_elkt_to_json(
+          repo_root, target, elkt_case_input_path, content,
+        )
+        elkt_cache[cache_key] = converted
+        converted
+      }
+    }
+    if !cached.0 {
+      let err_msg = cached.2.unwrap_or("unknown error")
+      return (None, Some(".elkt conversion failed: \{err_msg}"))
+    }
+    cached.1
+  } else {
+    return (None, Some("unsupported extension"))
+  }
+
+  let algorithm = match algorithm_hint {
+    Some(h) => normalize_algorithm_str(h)
+    None => None
+  }
+  let resolved_alg = match algorithm {
+    Some(a) => a
+    None => extract_algorithm_from_graph(graph).unwrap_or("layered")
+  }
+  (
+    Some({
+      name: source,
+      category,
+      algorithm: resolved_alg,
+      source,
+      input_graph: graph,
+    }),
+    None,
+  )
+}
+
+///|
+async fn load_manifest_cases(
+  manifest_path : String,
+  repo_root : String,
+  moon_target_root : String,
+  elkt_case_input_path : String,
+  elkt_cache : Map[String, (Bool, Json, String?)],
+) -> (Array[DiffCase], Array[InvalidCase]) {
+  let cases : Array[DiffCase] = []
+  let invalid : Array[InvalidCase] = []
+  let text = @fs.read_text(manifest_path) catch {
+    err =>
+      return (
+        [],
+        [{ source: manifest_path, error: "manifest parse failed: \{err}", }],
+      )
+  }
+  let parsed = @json.parse(text) catch {
+    err =>
+      return (
+        [],
+        [{ source: manifest_path, error: "manifest parse failed: \{err}", }],
+      )
+  }
+  let rows : Array[Json] = match parsed {
+    Array(items) => items
+    Object(map) =>
+      match map.get("cases") {
+        Some(Array(items)) => items
+        _ =>
+          return (
+            [],
+            [
+              {
+                source: manifest_path,
+                error: "manifest must be array or {\"cases\": [...]}.",
+              },
+            ],
+          )
+      }
+    _ =>
+      return (
+        [],
+        [
+          {
+            source: manifest_path,
+            error: "manifest must be array or {\"cases\": [...]}.",
+          },
+        ],
+      )
+  }
+
+  let manifest_dir = @path.Path(manifest_path).dirname().to_string()
+  for index, row in rows {
+    match row {
+      Object(rmap) => {
+        let name = json_to_opt_string(rmap.get("name")).unwrap_or(
+          "manifest_\{pad_zero(index, 4)}",
+        )
+        let category = json_to_opt_string(rmap.get("category")).unwrap_or(
+          "manifest",
+        )
+        let algorithm_hint = normalize_algorithm_json(rmap.get("algorithm"))
+
+        match rmap.get("input_graph") {
+          Some(Object(_) as input_graph) => {
+            let alg = match algorithm_hint {
+              Some(a) => a
+              None =>
+                extract_algorithm_from_graph(input_graph).unwrap_or("layered")
+            }
+            cases.push({
+              name,
+              category,
+              algorithm: alg,
+              source: "manifest:\{name}",
+              input_graph,
+            })
+            continue
+          }
+          _ => ()
+        }
+        match rmap.get("graph") {
+          Some(Object(_) as graph_field) => {
+            let alg = match algorithm_hint {
+              Some(a) => a
+              None =>
+                extract_algorithm_from_graph(graph_field).unwrap_or("layered")
+            }
+            cases.push({
+              name,
+              category,
+              algorithm: alg,
+              source: "manifest:\{name}",
+              input_graph: graph_field,
+            })
+            continue
+          }
+          _ => ()
+        }
+        match rmap.get("path") {
+          Some(String(path_value)) => {
+            let path = resolve_against(manifest_dir, path_value)
+            let src_label = if @fs.exists(path) {
+              "manifest:\{rel_or_full(path, repo_root)}"
+            } else {
+              "manifest:\{path}"
+            }
+            let (maybe_case, maybe_err) = case_from_file(
+              repo_root, path, algorithm_hint, category, src_label, moon_target_root,
+              elkt_case_input_path, elkt_cache,
+            )
+            match maybe_err {
+              Some(err_msg) => invalid.push({ source: path, error: err_msg, })
+              None =>
+                match maybe_case {
+                  Some(c) => {
+                    c.name = name
+                    cases.push(c)
+                  }
+                  None => ()
+                }
+            }
+            continue
+          }
+          _ => ()
+        }
+        invalid.push({
+          source: "\{manifest_path}#\{index}",
+          error: "missing input_graph/graph/path",
+        })
+      }
+      _ =>
+        invalid.push({
+          source: "\{manifest_path}#\{index}",
+          error: "manifest row is not object",
+        })
+    }
+  }
+  (cases, invalid)
+}
+
+///|
+async fn collect_case_files(roots : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  for root in roots {
+    if !@fs.exists(root) {
+      continue
+    }
+    let is_dir = match @fs.kind(root) {
+      Directory => true
+      _ => false
+    }
+    if !is_dir {
+      continue
+    }
+    let files : Array[String] = []
+    @fs.walk(root, async fn(dir, entries) {
+      for entry in entries {
+        let full = @path.Path(dir).join(@path.Path(entry)).to_string()
+        let is_reg = match @fs.kind(full) {
+          Regular => true
+          _ => false
+        }
+        let lower = entry.to_lower()
+        if is_reg && (lower.has_suffix(".json") || lower.has_suffix(".elkt")) {
+          files.push(full)
+        }
+      }
+    })
+    files.sort_by(String::lexical_compare)
+    for f in files {
+      out.push(f)
+    }
+  }
+  out
+}
+
+///|
+async fn load_realworld_cases(
+  repo_root : String,
+  roots : Array[String],
+  moon_target_root : String,
+  elkt_case_input_path : String,
+  elkt_cache : Map[String, (Bool, Json, String?)],
+) -> (Array[DiffCase], Array[InvalidCase]) {
+  let cases : Array[DiffCase] = []
+  let invalid : Array[InvalidCase] = []
+  for file in collect_case_files(roots) {
+    let relative = rel_or_full(file, repo_root)
+    let (maybe_case, maybe_err) = case_from_file(
+      repo_root,
+      file,
+      None,
+      "realworld",
+      "realworld:\{relative}",
+      moon_target_root,
+      elkt_case_input_path,
+      elkt_cache,
+    )
+    match maybe_err {
+      Some(err_msg) => {
+        invalid.push({ source: relative, error: err_msg, })
+        continue
+      }
+      None => ()
+    }
+    match maybe_case {
+      Some(c) => {
+        c.name = "realworld_\{sanitize_case_name(relative)}"
+        cases.push(c)
+      }
+      None => ()
+    }
+  }
+  (cases, invalid)
+}
+
+///|
+fn ensure_unique_case_names(cases : Array[DiffCase]) -> Unit {
+  let used : Map[String, Bool] = Map([])
+  for c in cases {
+    let base = sanitize_case_name(c.name)
+    let mut candidate = base
+    let mut index = 1
+    while used.contains(candidate) {
+      candidate = "\{base}_\{index}"
+      index = index + 1
+    }
+    c.name = candidate
+    used[candidate] = true
+  }
+}
+
+///|
+fn filter_cases(
+  cases : Array[DiffCase],
+  include_algorithms : Array[String],
+  max_cases_per_algorithm : Int32,
+) -> Array[DiffCase] {
+  let allowed : Map[String, Bool] = Map([])
+  for a in include_algorithms {
+    allowed[a] = true
+  }
+  let filtered : Array[DiffCase] = []
+  for c in cases {
+    if allowed.contains(c.algorithm) {
+      filtered.push(c)
+    }
+  }
+  if max_cases_per_algorithm <= 0 {
+    return filtered
+  }
+  let limited : Array[DiffCase] = []
+  let counts : Map[String, Int32] = Map([])
+  for c in filtered {
+    let used = counts.get(c.algorithm).unwrap_or(0)
+    if used >= max_cases_per_algorithm {
+      continue
+    }
+    limited.push(c)
+    counts[c.algorithm] = used + 1
+  }
+  limited
+}
+
+///|
+fn summarize_algorithms(rows : Array[CaseRow]) -> Array[AlgorithmBucket] {
+  let by_alg : Map[String, AlgorithmBucket] = Map([])
+  for row in rows {
+    let bucket = match by_alg.get(row.algorithm) {
+      Some(b) => b
+      None => {
+        let b : AlgorithmBucket = {
+          algorithm: row.algorithm,
+          case_count: 0,
+          strict_mismatch_count: 0,
+          geometry_mismatch_count: 0,
+          edge_routing_mismatch_count: 0,
+          first_diff_path: None,
+        }
+        by_alg[row.algorithm] = b
+        b
+      }
+    }
+    bucket.case_count = bucket.case_count + 1
+    if !row.strict_matched {
+      bucket.strict_mismatch_count = bucket.strict_mismatch_count + 1
+    }
+    if !row.geometry_matched {
+      bucket.geometry_mismatch_count = bucket.geometry_mismatch_count + 1
+    }
+    if !row.edge_routing_matched {
+      bucket.edge_routing_mismatch_count = bucket.edge_routing_mismatch_count +
+        1
+    }
+    if bucket.first_diff_path is None {
+      match row.first_diff_path {
+        Some(p) => bucket.first_diff_path = Some(p)
+        None => ()
+      }
+    }
+  }
+  let keys : Array[String] = []
+  for k, _ in by_alg {
+    keys.push(k)
+  }
+  keys.sort_by(String::lexical_compare)
+  let out : Array[AlgorithmBucket] = []
+  for k in keys {
+    out.push(by_alg[k])
+  }
+  out
+}
+
+///|
+fn summarize_edge_routing(rows : Array[CaseRow]) -> EdgeRoutingStats {
+  let total = empty_edge_routing_stats()
+  for row in rows {
+    let s = row.edge_routing_stats
+    total.missing_edge_mismatch = total.missing_edge_mismatch +
+      s.missing_edge_mismatch
+    total.section_count_mismatch = total.section_count_mismatch +
+      s.section_count_mismatch
+    total.start_anchor_mismatch = total.start_anchor_mismatch +
+      s.start_anchor_mismatch
+    total.end_anchor_mismatch = total.end_anchor_mismatch +
+      s.end_anchor_mismatch
+    total.bendpoint_count_mismatch = total.bendpoint_count_mismatch +
+      s.bendpoint_count_mismatch
+    total.bendpoint_coord_mismatch = total.bendpoint_coord_mismatch +
+      s.bendpoint_coord_mismatch
+  }
+  total
+}
+
+///|
+fn opt_str_json(v : String?) -> Json {
+  match v {
+    Some(s) => Json::string(s)
+    None => Json::null()
+  }
+}
+
+///|
+async fn write_report(
+  out_dir : String,
+  rows : Array[CaseRow],
+  invalid_cases : Array[InvalidCase],
+) -> (String, String, Int32) {
+  @fs.mkdir(out_dir, recursive=true, allow_existing=true)
+  let mut strict_mismatches = 0
+  let mut geometry_mismatches = 0
+  let mut edge_mismatches = 0
+  for row in rows {
+    if !row.strict_matched {
+      strict_mismatches = strict_mismatches + 1
+    }
+    if !row.geometry_matched {
+      geometry_mismatches = geometry_mismatches + 1
+    }
+    if !row.edge_routing_matched {
+      edge_mismatches = edge_mismatches + 1
+    }
+  }
+
+  let report_json = @path.Path(out_dir)
+    .join(@path.Path("elkjs_moon_core_json_diff_report.json"))
+    .to_string()
+  let report_md = @path.Path(out_dir)
+    .join(@path.Path("elkjs_moon_core_json_diff_report.md"))
+    .to_string()
+
+  let buckets = summarize_algorithms(rows)
+  let buckets_json : Array[Json] = []
+  for b in buckets {
+    buckets_json.push(
+      j_obj([
+        ("algorithm", j_str(b.algorithm)),
+        ("case_count", j_num(b.case_count)),
+        ("strict_mismatch_count", j_num(b.strict_mismatch_count)),
+        ("geometry_mismatch_count", j_num(b.geometry_mismatch_count)),
+        ("edge_routing_mismatch_count", j_num(b.edge_routing_mismatch_count)),
+        ("first_diff_path", opt_str_json(b.first_diff_path)),
+      ]),
+    )
+  }
+
+  let invalid_json : Array[Json] = []
+  for inv in invalid_cases {
+    invalid_json.push(
+      j_obj([("source", j_str(inv.source)), ("error", j_str(inv.error))]),
+    )
+  }
+
+  let rows_json : Array[Json] = []
+  for row in rows {
+    rows_json.push(
+      j_obj([
+        ("case", j_str(row.case_name)),
+        ("category", j_str(row.category)),
+        ("algorithm", j_str(row.algorithm)),
+        ("source", j_str(row.source)),
+        ("strict_matched", Json::boolean(row.strict_matched)),
+        ("geometry_matched", Json::boolean(row.geometry_matched)),
+        ("edge_routing_matched", Json::boolean(row.edge_routing_matched)),
+        (
+          "edge_routing_stats",
+          edge_routing_stats_to_json(row.edge_routing_stats),
+        ),
+        ("moon_ok", Json::boolean(row.moon_ok)),
+        ("elkjs_ok", Json::boolean(row.elkjs_ok)),
+        ("moon_error", opt_str_json(row.moon_error)),
+        ("elkjs_error", opt_str_json(row.elkjs_error)),
+        ("moon_error_kind", j_str(row.moon_error_kind)),
+        ("elkjs_error_kind", j_str(row.elkjs_error_kind)),
+        ("first_diff_path", opt_str_json(row.first_diff_path)),
+      ]),
+    )
+  }
+
+  let payload = j_obj([
+    ("case_count", j_num(rows.length())),
+    ("invalid_case_count", j_num(invalid_cases.length())),
+    ("strict_mismatch_count", j_num(strict_mismatches)),
+    ("geometry_mismatch_count", j_num(geometry_mismatches)),
+    ("edge_routing_mismatch_count", j_num(edge_mismatches)),
+    ("algorithm_summary", j_arr(buckets_json)),
+    (
+      "edge_routing_summary",
+      edge_routing_stats_to_json(summarize_edge_routing(rows)),
+    ),
+    ("invalid_cases", j_arr(invalid_json)),
+    ("rows", j_arr(rows_json)),
+  ])
+  @fs.write_text(
+    report_json,
+    payload.stringify(indent=2),
+    create_mode=CreateOrTruncate,
+  )
+
+  let lines : Array[String] = []
+  lines.push("# elkjs vs moon_elk/core JSON Diff Report")
+  lines.push("")
+  lines.push("- Cases: `\{rows.length()}`")
+  lines.push("- Invalid cases: `\{invalid_cases.length()}`")
+  lines.push("- Strict mismatches: `\{strict_mismatches}`")
+  lines.push("- Geometry mismatches: `\{geometry_mismatches}`")
+  lines.push("- Edge routing mismatches: `\{edge_mismatches}`")
+  lines.push("")
+  lines.push("## Algorithm Buckets")
+  lines.push("")
+  lines.push(
+    "| Algorithm | Cases | Strict Mismatch | Geometry Mismatch | Edge Mismatch | First Diff |",
+  )
+  lines.push("|---|---:|---:|---:|---:|---|")
+  for b in buckets {
+    let diff = b.first_diff_path.unwrap_or("-")
+    lines.push(
+      "| `\{b.algorithm}` | `\{b.case_count}` | `\{b.strict_mismatch_count}` | `\{b.geometry_mismatch_count}` | `\{b.edge_routing_mismatch_count}` | `\{diff}` |",
+    )
+  }
+  lines.push("")
+  lines.push("## Cases")
+  lines.push("")
+  lines.push(
+    "| Case | Category | Algorithm | Strict | Geometry | EdgeRouting | Diff Path | Moon OK | elkjs OK |",
+  )
+  lines.push("|---|---|---|---:|---:|---:|---|---:|---:|")
+  for row in rows {
+    let strict_s = if row.strict_matched { "YES" } else { "NO" }
+    let geom_s = if row.geometry_matched { "YES" } else { "NO" }
+    let edge_s = if row.edge_routing_matched { "YES" } else { "NO" }
+    let moon_s = if row.moon_ok { "YES" } else { "NO" }
+    let elk_s = if row.elkjs_ok { "YES" } else { "NO" }
+    let diff = row.first_diff_path.unwrap_or("-")
+    lines.push(
+      "| `\{row.case_name}` | `\{row.category}` | `\{row.algorithm}` | `\{strict_s}` | `\{geom_s}` | `\{edge_s}` | `\{diff}` | `\{moon_s}` | `\{elk_s}` |",
+    )
+  }
+  if invalid_cases.length() > 0 {
+    lines.push("")
+    lines.push("## Invalid Cases")
+    lines.push("")
+    lines.push("| Source | Error |")
+    lines.push("|---|---|")
+    for inv in invalid_cases {
+      lines.push("| `\{inv.source}` | `\{inv.error}` |")
+    }
+  }
+  @fs.write_text(
+    report_md,
+    join_strings(lines, "\n"),
+    create_mode=CreateOrTruncate,
+  )
+  (report_json, report_md, geometry_mismatches)
+}
+
+///|
+async fn detect_repo_root() -> String {
+  let cwd = @env.current_dir().unwrap_or(".")
+  let mut cur = @path.Path(cwd).resolve()
+  for _ in 0..<10 {
+    let candidate = cur.join(@path.Path("moon.mod")).to_string()
+    if @fs.exists(candidate) {
+      return cur.to_string()
+    }
+    let parent = cur.dirname()
+    if parent == cur {
+      break
+    }
+    cur = parent
+  }
+  @path.Path(cwd).resolve().to_string()
+}
+
+///|
+fn resolve_against(base : String, raw : String) -> String raise {
+  let p = @path.Path(raw)
+  if p.is_absolute() {
+    p.normalize().to_string()
+  } else {
+    @path.Path(base).join(p).resolve().to_string()
+  }
+}
+
+///|
+fn print_help() -> Unit {
+  println(
+    "Usage: moon run scripts/diff/run_elkjs_moon_core_json_diff.mbtx -- [options]\n\n" +
+    "Run JSON case diffs between elkjs and moon_elk/core with algorithm buckets.\n\n" +
+    "Options:\n" +
+    "  --repo-root <path>                  Repository root of moon_elk (default: auto-detect)\n" +
+    "  --out-dir <path>                    Output report directory (default: artifacts/diff/elkjs_moon_core_json)\n" +
+    "  --elkjs-module <path>               Path to elkjs bundled module\n" +
+    "  --moon-target-root <path>           Moon target dir root (default: /tmp/moon_elk_elkjs_moon_core_diff)\n" +
+    "  --random-case-count <int>           Random cases per algorithm (default: 5)\n" +
+    "  --seed <int>                        Deterministic random seed (default: 20260224)\n" +
+    "  --case-manifest <path>              JSON manifest path for extra cases\n" +
+    "  --realworld-root <path>             Realworld case root (repeatable)\n" +
+    "  --include-algorithms <spec>         Comma-separated algorithms, 'supported', or 'all' (default: supported)\n" +
+    "  --max-cases-per-algorithm <int>     Limit total case count per algorithm (0 = unlimited)\n" +
+    "  --layered-rich-ratio <float>        Rich layered generator probability in 0..1 (default: 0.8)\n" +
+    "  --[no-]include-curated-parity-cases Include built-in curated parity cases (default: enabled)\n" +
+    "  --[no-]strip-removed-layout-options Strip known removed layered options (default: disabled)\n" +
+    "  -h, --help                          Show this help message",
+  )
+}
+
+///|
+async fn execute_cases(
+  repo_root : String,
+  elkjs_module_path : String,
+  moon_target_root : String,
+  core_case_input_path : String,
+  elkt_case_input_path : String,
+  include_algorithms : Array[String],
+  random_case_count : Int32,
+  seed : Int32,
+  layered_rich_ratio : Double,
+  include_curated_parity_cases : Bool,
+  strip_removed : Bool,
+  case_manifest_arg : String?,
+  realworld_roots : Array[String],
+  max_cases_per_algorithm : Int32,
+) -> (Array[CaseRow], Array[InvalidCase]) {
+  let cases : Array[DiffCase] = []
+  let invalid_cases : Array[InvalidCase] = []
+  let elkt_cache : Map[String, (Bool, Json, String?)] = Map([])
+
+  for c in build_static_cases(include_algorithms) {
+    cases.push(c)
+  }
+  for
+    c in build_random_cases(
+      include_algorithms, random_case_count, seed, layered_rich_ratio,
+    ) {
+    cases.push(c)
+  }
+  if include_curated_parity_cases {
+    for c in build_curated_parity_cases() {
+      cases.push(c)
+    }
+  }
+  match case_manifest_arg {
+    Some(raw_manifest) => {
+      let manifest_path = resolve_against(repo_root, raw_manifest)
+      let (m_cases, m_invalid) = load_manifest_cases(
+        manifest_path, repo_root, moon_target_root, elkt_case_input_path, elkt_cache,
+      )
+      for c in m_cases {
+        cases.push(c)
+      }
+      for inv in m_invalid {
+        invalid_cases.push(inv)
+      }
+    }
+    None => ()
+  }
+  let (rw_cases, rw_invalid) = load_realworld_cases(
+    repo_root, realworld_roots, moon_target_root, elkt_case_input_path, elkt_cache,
+  )
+  for c in rw_cases {
+    cases.push(c)
+  }
+  for inv in rw_invalid {
+    invalid_cases.push(inv)
+  }
+
+  let final_cases = filter_cases(
+    cases, include_algorithms, max_cases_per_algorithm,
+  )
+  ensure_unique_case_names(final_cases)
+
+  let rows : Array[CaseRow] = []
+  for c in final_cases {
+    let input_graph = clone_json(c.input_graph)
+    if strip_removed {
+      strip_removed_layout_options(input_graph)
+    }
+    ensure_algorithm_layout_option(input_graph, c.algorithm)
+
+    let (elkjs_ok, elkjs_graph, elkjs_error) = run_elkjs_case(
+      input_graph, elkjs_module_path,
+    )
+    write_moon_json_case_input(core_case_input_path, input_graph)
+    let (moon_ok, moon_graph, moon_error) = run_moon_case(
+      repo_root, moon_target_root, "src/diff/elkjs_core_compare_runner",
+    )
+
+    let mut first_diff : String? = None
+    let mut strict_matched = false
+    let mut geometry_matched = false
+    let mut edge_stats = empty_edge_routing_stats()
+    let mut edge_matched = false
+
+    if moon_ok && elkjs_ok {
+      let moon_norm = normalize_json(moon_graph, None)
+      let elkjs_norm = normalize_json(elkjs_graph, None)
+      first_diff = first_diff_path(moon_norm, elkjs_norm, "$")
+      strict_matched = first_diff is None
+      geometry_matched = geometry_signature(moon_graph) ==
+        geometry_signature(elkjs_graph)
+      edge_stats = edge_routing_stats(moon_graph, elkjs_graph)
+      edge_matched = edge_routing_matched(edge_stats)
+    } else if !moon_ok && !elkjs_ok {
+      let moon_kind = classify_error(moon_error)
+      let elkjs_kind = classify_error(elkjs_error)
+      strict_matched = moon_kind == elkjs_kind
+      geometry_matched = strict_matched
+      edge_matched = strict_matched
+      if !strict_matched {
+        first_diff = Some("$._error_kind")
+      }
+    }
+
+    rows.push({
+      case_name: c.name,
+      category: c.category,
+      algorithm: c.algorithm,
+      source: c.source,
+      strict_matched,
+      geometry_matched,
+      edge_routing_matched: edge_matched,
+      edge_routing_stats: edge_stats,
+      moon_ok,
+      elkjs_ok,
+      moon_error,
+      elkjs_error,
+      moon_error_kind: classify_error(moon_error),
+      elkjs_error_kind: classify_error(elkjs_error),
+      first_diff_path: first_diff,
+    })
+
+    let diff_str = first_diff.unwrap_or("-")
+    println(
+      "[\{c.name}] algo=\{c.algorithm} strict=\{strict_matched} geometry=\{geometry_matched} edge=\{edge_matched} moon_ok=\{moon_ok} elkjs_ok=\{elkjs_ok} diff=\{diff_str}",
+    )
+  }
+  (rows, invalid_cases)
+}
+
+///|
+fn split_long_option(arg : String) -> (String, String?) {
+  if arg.has_prefix("--") {
+    match arg.find("=") {
+      Some(eq) => (arg[0:eq].to_owned(), Some(arg[eq + 1:].to_owned()))
+      None => (arg, None)
+    }
+  } else {
+    (arg, None)
+  }
+}
+
+///|
+async fn require_opt_value(
+  args : Array[String],
+  idx : Int32,
+  inline_val : String?,
+  flag : String,
+) -> (String, Int32) {
+  match inline_val {
+    Some(v) => (v, idx + 1)
+    None =>
+      if idx + 1 < args.length() {
+        (args[idx + 1], idx + 2)
+      } else {
+        @stdio.stderr.text.write("Missing value for argument: \{flag}\n")
+        @env.exit(2)
+      }
+  }
+}
+
+///|
+async fn parse_int_arg(flag : String, raw : String) -> Int32 {
+  @string.parse_int(raw) catch {
+    _ => {
+      @stdio.stderr.text.write("Invalid integer value for \{flag}: \{raw}\n")
+      @env.exit(2)
+    }
+  }
+}
+
+///|
+async fn parse_double_arg(flag : String, raw : String) -> Double {
+  @string.parse_double(raw) catch {
+    _ => {
+      @stdio.stderr.text.write("Invalid float value for \{flag}: \{raw}\n")
+      @env.exit(2)
+    }
+  }
+}
+
+///|
+fn main {
+  let args = @env.args()
+  let mut repo_root_arg : String? = None
+  let mut out_dir_arg = "artifacts/diff/elkjs_moon_core_json"
+  let mut elkjs_module_arg = "/tmp/moon_elk_elkjs_runner/node_modules/elkjs/lib/elk.bundled.js"
+  let mut moon_target_root = "/tmp/moon_elk_elkjs_moon_core_diff"
+  let mut random_case_count = 5
+  let mut seed = 20260224
+  let mut case_manifest_arg : String? = None
+  let realworld_root_args : Array[String] = []
+  let mut include_algorithms_arg = "supported"
+  let mut max_cases_per_algorithm = 0
+  let mut layered_rich_ratio = 0.8
+  let mut include_curated_parity_cases = true
+  let mut strip_removed_layout_options_flag = false
+
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    let (flag, inline_val) = split_long_option(arg)
+    if (flag == "-h" || flag == "--help") && inline_val is None {
+      print_help()
+      return
+    } else if flag == "--include-curated-parity-cases" && inline_val is None {
+      include_curated_parity_cases = true
+      i = i + 1
+    } else if flag == "--no-include-curated-parity-cases" && inline_val is None {
+      include_curated_parity_cases = false
+      i = i + 1
+    } else if flag == "--strip-removed-layout-options" && inline_val is None {
+      strip_removed_layout_options_flag = true
+      i = i + 1
+    } else if flag == "--no-strip-removed-layout-options" && inline_val is None {
+      strip_removed_layout_options_flag = false
+      i = i + 1
+    } else if flag == "--repo-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      repo_root_arg = Some(val)
+      i = next_i
+    } else if flag == "--out-dir" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      out_dir_arg = val
+      i = next_i
+    } else if flag == "--elkjs-module" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      elkjs_module_arg = val
+      i = next_i
+    } else if flag == "--moon-target-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      moon_target_root = val
+      i = next_i
+    } else if flag == "--random-case-count" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      random_case_count = parse_int_arg(flag, val)
+      i = next_i
+    } else if flag == "--seed" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      seed = parse_int_arg(flag, val)
+      i = next_i
+    } else if flag == "--case-manifest" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      case_manifest_arg = Some(val)
+      i = next_i
+    } else if flag == "--realworld-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      realworld_root_args.push(val)
+      i = next_i
+    } else if flag == "--include-algorithms" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      include_algorithms_arg = val
+      i = next_i
+    } else if flag == "--max-cases-per-algorithm" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      max_cases_per_algorithm = parse_int_arg(flag, val)
+      i = next_i
+    } else if flag == "--layered-rich-ratio" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      layered_rich_ratio = parse_double_arg(flag, val)
+      i = next_i
+    } else {
+      @stdio.stderr.text.write("Unknown or incomplete argument: \{arg}\n")
+      @env.exit(2)
+    }
+  }
+
+  let repo_root = match repo_root_arg {
+    Some(r) => @path.Path(r).resolve().to_string()
+    None => detect_repo_root()
+  }
+  let out_dir = @path.Path(out_dir_arg).resolve().to_string()
+  let elkjs_module_path = @path.Path(elkjs_module_arg).resolve().to_string()
+  let core_case_input_path = @path.Path(repo_root)
+    .join(@path.Path("src/diff/elkjs_core_compare_runner/case_input.mbt"))
+    .to_string()
+  let elkt_case_input_path = @path.Path(repo_root)
+    .join(@path.Path("src/diff/elkt_to_json_runner/case_input.mbt"))
+    .to_string()
+
+  if !@fs.exists(elkjs_module_path) {
+    println("elkjs module not found: \{elkjs_module_path}")
+    println(
+      "Install with: npm --prefix /tmp/moon_elk_elkjs_runner install elkjs@0.8.2",
+    )
+    @env.exit(5)
+  }
+
+  let include_algorithms = parse_include_algorithms(include_algorithms_arg)
+  if include_algorithms.length() == 0 {
+    println("No algorithms selected.")
+    @env.exit(6)
+  }
+
+  let roots_raw = if realworld_root_args.length() > 0 {
+    realworld_root_args
+  } else {
+    default_realworld_roots
+  }
+  let realworld_roots : Array[String] = []
+  for r in roots_raw {
+    realworld_roots.push(resolve_against(repo_root, r))
+  }
+
+  let original_core = @fs.read_text(core_case_input_path)
+  let original_elkt = @fs.read_text(elkt_case_input_path)
+  let run_res : Result[(Array[CaseRow], Array[InvalidCase]), Error] = Ok(
+    execute_cases(
+      repo_root, elkjs_module_path, moon_target_root, core_case_input_path, elkt_case_input_path,
+      include_algorithms, random_case_count, seed, layered_rich_ratio, include_curated_parity_cases,
+      strip_removed_layout_options_flag, case_manifest_arg, realworld_roots, max_cases_per_algorithm,
+    ),
+  ) catch {
+    err => Err(err)
+  }
+  @fs.write_text(
+    core_case_input_path,
+    original_core,
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(
+    elkt_case_input_path,
+    original_elkt,
+    create_mode=CreateOrTruncate,
+  )
+
+  let (rows, invalid_cases) = match run_res {
+    Ok(v) => v
+    Err(err) => raise err
+  }
+
+  let (report_json, report_md, geometry_mismatches) = write_report(
+    out_dir, rows, invalid_cases,
+  )
+  println("Report JSON: \{report_json}")
+  println("Report MD:   \{report_md}")
+  println("Geometry mismatches: \{geometry_mismatches} / \{rows.length()}")
+
+  let mut strict_mismatches = 0
+  let mut edge_mismatches = 0
+  for row in rows {
+    if !row.strict_matched {
+      strict_mismatches = strict_mismatches + 1
+    }
+    if !row.edge_routing_matched {
+      edge_mismatches = edge_mismatches + 1
+    }
+  }
+  if strict_mismatches > 0 || geometry_mismatches > 0 || edge_mismatches > 0 {
+    @env.exit(1)
+  }
+}

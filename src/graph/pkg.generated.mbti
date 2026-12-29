@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/elk/graph"
 
 import {
@@ -471,9 +471,7 @@ pub enum ElkConnectableShape {
 }
 
 #alias(ElkEdgeImpl)
-pub struct ElkEdge {
-  // private fields
-}
+type ElkEdge
 pub fn ElkEdge::equal(Self, Self) -> Bool
 pub fn ElkEdge::graph_arena(Self) -> GraphArena
 pub fn ElkEdge::hash(Self) -> Int32
@@ -488,9 +486,7 @@ pub impl Show for ElkEdge
 pub impl @debug.Debug for ElkEdge
 
 #alias(ElkEdgeSectionImpl)
-pub struct ElkEdgeSection {
-  // private fields
-}
+type ElkEdgeSection
 pub fn ElkEdgeSection::equal(Self, Self) -> Bool
 pub fn ElkEdgeSection::graph_arena(Self) -> GraphArena
 pub fn ElkEdgeSection::hash(Self) -> Int32
@@ -584,9 +580,7 @@ pub enum ElkGraphSwitchTarget {
 }
 
 #alias(ElkLabelImpl)
-pub struct ElkLabel {
-  // private fields
-}
+type ElkLabel
 pub fn ElkLabel::equal(Self, Self) -> Bool
 pub fn ElkLabel::graph_arena(Self) -> GraphArena
 pub fn ElkLabel::hash(Self) -> Int32
@@ -608,9 +602,7 @@ pub enum ElkLabelParent {
 }
 
 #alias(ElkNodeImpl)
-pub struct ElkNode {
-  // private fields
-}
+type ElkNode
 pub fn ElkNode::equal(Self, Self) -> Bool
 pub fn ElkNode::graph_arena(Self) -> GraphArena
 pub fn ElkNode::hash(Self) -> Int32
@@ -634,9 +626,7 @@ pub fn ElkPersistentEntry::set_key(Self, String) -> Unit
 pub fn ElkPersistentEntry::set_value(Self, String?) -> Unit
 
 #alias(ElkPortImpl)
-pub struct ElkPort {
-  // private fields
-}
+type ElkPort
 pub fn ElkPort::equal(Self, Self) -> Bool
 pub fn ElkPort::graph_arena(Self) -> GraphArena
 pub fn ElkPort::hash(Self) -> Int32
@@ -666,9 +656,7 @@ pub enum ElkShape {
   ElkLabelShape(ElkLabel)
 }
 
-pub struct GraphArena {
-  // private fields
-}
+type GraphArena
 pub fn GraphArena::all_edges(Self) -> Array[ElkEdge]
 pub fn GraphArena::create_edge(Self) -> ElkEdge
 pub fn GraphArena::create_graph(Self) -> ElkNode
@@ -721,9 +709,7 @@ pub fn[T] IPropertyValueProxy::resolve_value(Self[T], IProperty[T]) -> T?
 #alias(EMapPropertyHolder)
 #alias(EMapPropertyHolderImpl)
 #alias(IPropertyHolder)
-pub struct MapPropertyHolder {
-  // private fields
-}
+type MapPropertyHolder
 pub fn MapPropertyHolder::copy_properties(Self, Self?) -> Self
 pub fn MapPropertyHolder::get_all_properties(Self) -> Map[String, @json.Json]
 pub fn[T : @json.FromJson] MapPropertyHolder::get_property(Self, IProperty[T]) -> T
@@ -737,9 +723,7 @@ pub fn[T : Compare + @json.FromJson] PropertyHolderComparator::compare(Self[T], 
 
 #alias(OptionId)
 #derive(Eq, Hash, @debug.Debug)
-pub struct PropertyId {
-  // private fields
-}
+type PropertyId
 pub fn PropertyId::equal(Self, Self) -> Bool
 pub fn PropertyId::hash(Self) -> Int32
 pub fn PropertyId::hash_combine(Self, Hasher) -> Unit

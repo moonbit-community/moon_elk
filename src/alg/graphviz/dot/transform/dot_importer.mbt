@@ -17,10 +17,10 @@ let dot_importer_option_node_size_constraints_minimum = "[MINIMUM_SIZE]"
 let dot_importer_def_width = 10.0
 
 ///|
-pub struct DotImporterPropertyHolder {
-  priv layout_options : Map[@graph.OptionId, (String, String)]
-  priv mut def_width : Double?
-  priv mut def_height : Double?
+struct DotImporterPropertyHolder {
+  layout_options : Map[@graph.OptionId, (String, String)]
+  mut def_width : Double?
+  mut def_height : Double?
 }
 
 ///|
