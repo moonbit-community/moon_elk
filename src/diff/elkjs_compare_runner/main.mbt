@@ -34,6 +34,6 @@ pub fn layout_json(input_graph : String) -> String raise {
 }
 
 ///|
-fn main raise {
+fn main {
   println(layout_json(case_input_graph_json()))
 }
