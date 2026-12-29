@@ -1,0 +1,1085 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+struct AbortRow {
+  file : String
+  line : Int32
+  function : String?
+  is_test : Bool
+  line_text : String
+  message_literal : String?
+  candidate_ref_files : Array[String]
+  matched_ref_files : Array[String]
+  method_match_files : Array[String]
+  method_token : String?
+  reference_evidence : Array[String]
+  status : String
+}
+
+///|
+fn is_word_char(ch : Char) -> Bool {
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= '0' && ch <= '9') ||
+  ch == '_'
+}
+
+///|
+fn is_fn_name_char(ch : Char) -> Bool {
+  is_word_char(ch) || ch == ':' || ch == '.'
+}
+
+///|
+fn is_space(ch : Char) -> Bool {
+  ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+}
+
+///|
+fn acronym_or_cap(part : String) -> String {
+  match part {
+    "bk" => "BK"
+    "dfs" => "DFS"
+    "gmf" => "GMF"
+    "json" => "JSON"
+    "ui" => "UI"
+    "ide" => "IDE"
+    "api" => "API"
+    "xml" => "XML"
+    "svg" => "SVG"
+    "id" => "ID"
+    _ => {
+      if part.length() == 0 {
+        return ""
+      }
+      let head = part[0:1].to_owned().to_upper()
+      let tail = part[1:].to_owned()
+      head + tail
+    }
+  }
+}
+
+///|
+fn to_camel(name : String) -> String {
+  let parts : Array[String] = []
+  for part in name.split("_") {
+    let s = part.to_owned()
+    if s.length() > 0 {
+      parts.push(s)
+    }
+  }
+  if parts.length() == 0 {
+    return ""
+  }
+  let buf = StringBuilder()
+  if parts[0] == "i" && parts.length() > 1 {
+    buf.write_string("I")
+    for i = 1; i < parts.length(); i = i + 1 {
+      buf.write_string(acronym_or_cap(parts[i]))
+    }
+  } else {
+    for part in parts {
+      buf.write_string(acronym_or_cap(part))
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn to_lower_camel(name : String) -> String {
+  let parts : Array[String] = []
+  for part in name.split("_") {
+    let s = part.to_owned()
+    if s.length() > 0 {
+      parts.push(s)
+    }
+  }
+  if parts.length() == 0 {
+    return ""
+  }
+  let buf = StringBuilder()
+  buf.write_string(parts[0])
+  for i = 1; i < parts.length(); i = i + 1 {
+    let p = parts[i]
+    buf.write_string(p[0:1].to_owned().to_upper())
+    buf.write_string(p[1:].to_owned())
+  }
+  buf.to_string()
+}
+
+///|
+fn is_test_file(file_name : String) -> Bool {
+  file_name.has_suffix("_test.mbt") || file_name.has_suffix("_wbtest.mbt")
+}
+
+///|
+fn join_strings(items : Array[String], sep : String) -> String {
+  let buf = StringBuilder()
+  for i, item in items {
+    if i > 0 {
+      buf.write_string(sep)
+    }
+    buf.write_string(item)
+  }
+  buf.to_string()
+}
+
+///|
+fn slice_join(items : Array[String], start : Int32, sep : String) -> String {
+  let buf = StringBuilder()
+  for i = start; i < items.length(); i = i + 1 {
+    if i > start {
+      buf.write_string(sep)
+    }
+    buf.write_string(items[i])
+  }
+  buf.to_string()
+}
+
+///|
+fn dedupe_strings(items : Array[String]) -> Array[String] {
+  let seen : Map[String, Bool] = Map([])
+  let out : Array[String] = []
+  for item in items {
+    if item.length() > 0 && !seen.contains(item) {
+      seen[item] = true
+      out.push(item)
+    }
+  }
+  out
+}
+
+///|
+fn class_name_candidates(stem : String, is_test : Bool) -> Array[String] {
+  let tokens : Array[String] = []
+  for part in stem.split("_") {
+    let s = part.to_owned()
+    if s.length() > 0 {
+      tokens.push(s)
+    }
+  }
+  let candidates : Array[String] = []
+  if is_test {
+    let base_len = if (stem.has_suffix("_test") || stem.has_suffix("_wbtest")) &&
+      tokens.length() > 0 {
+      tokens.length() - 1
+    } else {
+      tokens.length()
+    }
+    let base_tokens : Array[String] = []
+    for i = 0; i < base_len; i = i + 1 {
+      base_tokens.push(tokens[i])
+    }
+    for i = 0; i < base_tokens.length(); i = i + 1 {
+      let c = to_camel(slice_join(base_tokens, i, "_")) + "Test"
+      if c.length() > 0 {
+        candidates.push(c)
+      }
+    }
+    let full = to_camel(stem)
+    if full.length() > 0 {
+      candidates.push(full)
+    }
+  } else {
+    for i = 0; i < tokens.length(); i = i + 1 {
+      let c = to_camel(slice_join(tokens, i, "_"))
+      if c.length() > 0 {
+        candidates.push(c)
+      }
+    }
+  }
+  dedupe_strings(candidates)
+}
+
+///|
+fn method_token_from_fn(fn_name : String?) -> String? {
+  match fn_name {
+    None => None
+    Some(name) => {
+      let raw = match name.rev_find("::") {
+        Some(idx) => name[idx + 2:].to_owned()
+        None => name
+      }
+      let token = to_lower_camel(raw)
+      if token.length() == 0 {
+        None
+      } else {
+        Some(token)
+      }
+    }
+  }
+}
+
+///|
+fn receiver_type_from_fn(fn_name : String?) -> String? {
+  match fn_name {
+    None => None
+    Some(name) =>
+      match name.find("::") {
+        None => None
+        Some(idx) => {
+          let recv = name[0:idx].to_owned().trim().to_owned()
+          if recv.length() == 0 {
+            None
+          } else {
+            Some(recv)
+          }
+        }
+      }
+  }
+}
+
+///|
+fn receiver_class_candidates(receiver : String?) -> Array[String] {
+  match receiver {
+    None => []
+    Some(recv) => {
+      let candidates : Array[String] = [recv]
+      if recv.has_suffix("Builder") && recv.length() > 7 {
+        candidates.push(recv[0:recv.length() - 7].to_owned())
+      }
+      if recv.has_prefix("I") && recv.length() > 1 {
+        let base = recv[1:].to_owned()
+        candidates.push(base)
+        candidates.push("Basic" + base)
+        if base.has_suffix("ElkProgressMonitor") {
+          candidates.push("BasicProgressMonitor")
+        }
+      }
+      dedupe_strings(candidates)
+    }
+  }
+}
+
+///|
+fn match_fn_decl(line : String) -> String? {
+  let chars = line.to_array()
+  let n = chars.length()
+  let mut i = 0
+  while i < n && is_space(chars[i]) {
+    i = i + 1
+  }
+  // Optional "pub" followed by whitespace
+  if i + 3 < n &&
+    chars[i] == 'p' &&
+    chars[i + 1] == 'u' &&
+    chars[i + 2] == 'b' &&
+    is_space(chars[i + 3]) {
+    i = i + 3
+    while i < n && is_space(chars[i]) {
+      i = i + 1
+    }
+  }
+  // Required "fn" followed by whitespace
+  if !(i + 2 < n &&
+    chars[i] == 'f' &&
+    chars[i + 1] == 'n' &&
+    is_space(chars[i + 2])) {
+    return None
+  }
+  i = i + 2
+  while i < n && is_space(chars[i]) {
+    i = i + 1
+  }
+  let start = i
+  while i < n && is_fn_name_char(chars[i]) {
+    i = i + 1
+  }
+  if i == start {
+    return None
+  }
+  let buf = StringBuilder()
+  for k = start; k < i; k = k + 1 {
+    buf.write_char(chars[k])
+  }
+  Some(buf.to_string())
+}
+
+///|
+fn has_word_call(text : String, token : String, allow_space : Bool) -> Bool {
+  let tlen = token.length()
+  if tlen == 0 {
+    return false
+  }
+  let chars = text.to_array()
+  let tok = token.to_array()
+  let n = chars.length()
+  let m = tok.length()
+  let mut i = 0
+  while i + m < n {
+    let mut matched = true
+    for j = 0; j < m; j = j + 1 {
+      if chars[i + j] != tok[j] {
+        matched = false
+        break
+      }
+    }
+    if matched {
+      let left_ok = i == 0 || !is_word_char(chars[i - 1])
+      if left_ok {
+        let mut k = i + m
+        if allow_space {
+          while k < n && is_space(chars[k]) {
+            k = k + 1
+          }
+        }
+        if k < n && chars[k] == '(' {
+          return true
+        }
+      }
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+fn extract_abort_string(line : String) -> String? {
+  let chars = line.to_array()
+  let n = chars.length()
+  let prefix = "abort(\"".to_array()
+  let plen = prefix.length()
+  let mut i = 0
+  while i + plen <= n {
+    let mut matched = true
+    for j = 0; j < plen; j = j + 1 {
+      if chars[i + j] != prefix[j] {
+        matched = false
+        break
+      }
+    }
+    if matched {
+      let mut k = i + plen
+      let buf = StringBuilder()
+      while k < n && chars[k] != '"' {
+        buf.write_char(chars[k])
+        k = k + 1
+      }
+      if k + 1 < n && chars[k] == '"' && chars[k + 1] == ')' {
+        return Some(buf.to_string())
+      }
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn split_lines_python(text : String) -> Array[String] {
+  if text.length() == 0 {
+    return []
+  }
+  let raw : Array[String] = []
+  let chars = text.to_array()
+  let n = chars.length()
+  let mut i = 0
+  let buf = StringBuilder()
+  while i < n {
+    let ch = chars[i]
+    if ch == '\r' {
+      raw.push(buf.to_string())
+      buf.reset()
+      if i + 1 < n && chars[i + 1] == '\n' {
+        i = i + 2
+      } else {
+        i = i + 1
+      }
+    } else if ch == '\n' {
+      raw.push(buf.to_string())
+      buf.reset()
+      i = i + 1
+    } else {
+      buf.write_char(ch)
+      i = i + 1
+    }
+  }
+  let rem = buf.to_string()
+  if rem.length() > 0 {
+    raw.push(rem)
+  }
+  raw
+}
+
+///|
+fn decode_utf8_lossy(bytes : Bytes) -> String {
+  let buf = StringBuilder()
+  let n = bytes.length()
+  let mut i = 0
+  while i < n {
+    let b0 = bytes[i].to_int()
+    if b0 < 0x80 {
+      buf.write_char(b0.unsafe_to_char())
+      i = i + 1
+    } else if (b0 & 0xE0) == 0xC0 && i + 1 < n {
+      let b1 = bytes[i + 1].to_int()
+      if (b1 & 0xC0) == 0x80 {
+        let cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F)
+        if cp >= 0x80 {
+          buf.write_char(cp.unsafe_to_char())
+          i = i + 2
+          continue
+        }
+      }
+      i = i + 1
+    } else if (b0 & 0xF0) == 0xE0 && i + 2 < n {
+      let b1 = bytes[i + 1].to_int()
+      let b2 = bytes[i + 2].to_int()
+      if (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 {
+        let cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+        if cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF) {
+          buf.write_char(cp.unsafe_to_char())
+          i = i + 3
+          continue
+        }
+      }
+      i = i + 1
+    } else if (b0 & 0xF8) == 0xF0 && i + 3 < n {
+      let b1 = bytes[i + 1].to_int()
+      let b2 = bytes[i + 2].to_int()
+      let b3 = bytes[i + 3].to_int()
+      if (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80 {
+        let cp = ((b0 & 0x07) << 18) |
+          ((b1 & 0x3F) << 12) |
+          ((b2 & 0x3F) << 6) |
+          (b3 & 0x3F)
+        if cp >= 0x10000 && cp <= 0x10FFFF {
+          buf.write_char(cp.unsafe_to_char())
+          i = i + 4
+          continue
+        }
+      }
+      i = i + 1
+    } else {
+      i = i + 1
+    }
+  }
+  buf.to_string()
+}
+
+///|
+async fn load_lines(file_path : String) -> Array[String] {
+  let text = @fs.read_text(file_path) catch {
+    _ => {
+      let raw = @fs.read_binary(file_path)
+      decode_utf8_lossy(raw)
+    }
+  }
+  split_lines_python(text)
+}
+
+///|
+fn rel_path(full_path : String, root : String) -> String {
+  let clean_root = if root.has_suffix("/") {
+    root[0:root.length() - 1].to_owned()
+  } else {
+    root
+  }
+  let prefix = clean_root + "/"
+  if full_path.has_prefix(prefix) {
+    full_path[prefix.length():].to_owned()
+  } else {
+    full_path
+  }
+}
+
+///|
+fn stem_of_file(name : String) -> String {
+  match name.rev_find(".") {
+    Some(idx) => if idx > 0 { name[0:idx].to_owned() } else { name }
+    None => name
+  }
+}
+
+///|
+fn is_ref_ext(name : String) -> Bool {
+  name.has_suffix(".java") ||
+  name.has_suffix(".xtend") ||
+  name.has_suffix(".xtext")
+}
+
+///|
+async fn collect_files_recursive(
+  root : String,
+  predicate : (String) -> Bool,
+) -> Array[String] {
+  let out : Array[String] = []
+  if !@fs.exists(root) {
+    return out
+  }
+  @fs.walk(root, async fn(dir, entries) {
+    for entry in entries {
+      let full = @path.Path(dir).join(@path.Path(entry)).to_string()
+      let is_regular = match @fs.kind(full) {
+        Regular => true
+        _ => false
+      }
+      if is_regular && predicate(entry) {
+        out.push(full)
+      }
+    }
+  })
+  out.sort_by(String::lexical_compare)
+  out
+}
+
+///|
+async fn index_reference_files(
+  ref_root : String,
+) -> (Map[String, Array[String]], Array[String]) {
+  let by_name : Map[String, Array[String]] = Map([])
+  let all_files = collect_files_recursive(ref_root, is_ref_ext)
+  for file in all_files {
+    let name = @path.Path(file).basename().to_owned()
+    match by_name.get(name) {
+      Some(list) => list.push(file)
+      None => by_name[name] = [file]
+    }
+  }
+  (by_name, all_files)
+}
+
+///|
+fn token_overlap_score(rel_a : String, rel_b : String) -> Int32 {
+  let set_a : Map[String, Bool] = Map([])
+  for part in rel_a.split("/") {
+    set_a[part.to_owned()] = true
+  }
+  let seen : Map[String, Bool] = Map([])
+  let mut score = 0
+  for part in rel_b.split("/") {
+    let s = part.to_owned()
+    if set_a.contains(s) && !seen.contains(s) {
+      seen[s] = true
+      score = score + 1
+    }
+  }
+  score
+}
+
+///|
+async fn collect_abort_rows(
+  repo_root : String,
+  ref_root : String,
+) -> Array[AbortRow] {
+  let src_root = @path.Path(repo_root).join(@path.Path("src")).to_string()
+  let (ref_index, ref_all_files) = index_reference_files(ref_root)
+  let ref_cache : Map[String, Array[String]] = Map([])
+  let method_global_cache : Map[String, Array[String]] = Map([])
+  let mbt_files = collect_files_recursive(src_root, fn(name) {
+    name.has_suffix(".mbt")
+  })
+  let rows : Array[AbortRow] = []
+
+  for mbt in mbt_files {
+    let lines = load_lines(mbt)
+    let mut last_fn : String? = None
+    let base_name = @path.Path(mbt).basename().to_owned()
+    let test_file = is_test_file(base_name)
+    let stem = stem_of_file(base_name)
+    let class_candidates = class_name_candidates(stem, test_file)
+    let raw_candidates : Array[String] = []
+    for cls in class_candidates {
+      for ext in [".java", ".xtend", ".xtext"] {
+        match ref_index.get(cls + ext) {
+          Some(paths) =>
+            for p in paths {
+              raw_candidates.push(p)
+            }
+          None => ()
+        }
+      }
+    }
+    let candidate_ref_paths = dedupe_strings(raw_candidates)
+    let mbt_rel = rel_path(mbt, repo_root)
+
+    for idx_zero, line in lines {
+      let line_no = idx_zero + 1
+      match match_fn_decl(line) {
+        Some(fn_name) => last_fn = Some(fn_name)
+        None => ()
+      }
+      if !has_word_call(line, "abort", false) {
+        continue
+      }
+      let message = extract_abort_string(line)
+      let method_token = method_token_from_fn(last_fn)
+      let receiver = receiver_type_from_fn(last_fn)
+
+      let raw_line_candidates : Array[String] = []
+      for p in candidate_ref_paths {
+        raw_line_candidates.push(p)
+      }
+      for receiver_cls in receiver_class_candidates(receiver) {
+        for ext in [".java", ".xtend", ".xtext"] {
+          match ref_index.get(receiver_cls + ext) {
+            Some(paths) =>
+              for p in paths {
+                raw_line_candidates.push(p)
+              }
+            None => ()
+          }
+        }
+      }
+      let mut line_candidates = dedupe_strings(raw_line_candidates)
+
+      if line_candidates.length() == 0 {
+        match method_token {
+          Some(token) => {
+            let cached = match method_global_cache.get(token) {
+              Some(paths) => paths
+              None => {
+                let scored : Array[(Int32, String)] = []
+                for ref_path in ref_all_files {
+                  let ref_lines = match ref_cache.get(ref_path) {
+                    Some(l) => l
+                    None => {
+                      let loaded = load_lines(ref_path)
+                      ref_cache[ref_path] = loaded
+                      loaded
+                    }
+                  }
+                  let joined = join_strings(ref_lines, "\n")
+                  if !has_word_call(joined, token, true) {
+                    continue
+                  }
+                  let score = token_overlap_score(
+                    mbt_rel,
+                    rel_path(ref_path, repo_root),
+                  )
+                  scored.push((score, ref_path))
+                }
+                scored.sort_by(fn(a, b) {
+                  let cmp_score = b.0.compare(a.0)
+                  if cmp_score != 0 {
+                    cmp_score
+                  } else {
+                    a.1.length().compare(b.1.length())
+                  }
+                })
+                let top : Array[String] = []
+                for i = 0; i < scored.length() && i < 3; i = i + 1 {
+                  top.push(scored[i].1)
+                }
+                method_global_cache[token] = top
+                top
+              }
+            }
+            line_candidates = cached
+          }
+          None => ()
+        }
+      }
+
+      let matched_files : Array[String] = []
+      let method_files : Array[String] = []
+      let evidence : Array[String] = []
+
+      for ref_path in line_candidates {
+        let ref_lines = match ref_cache.get(ref_path) {
+          Some(l) => l
+          None => {
+            let loaded = load_lines(ref_path)
+            ref_cache[ref_path] = loaded
+            loaded
+          }
+        }
+        let joined = join_strings(ref_lines, "\n")
+        let rel = rel_path(ref_path, repo_root)
+
+        match message {
+          Some(msg) =>
+            if joined.contains(msg) {
+              matched_files.push(rel)
+              for ln_zero, txt in ref_lines {
+                if txt.contains(msg) {
+                  evidence.push(
+                    "\{rel}:\{ln_zero + 1}:\{txt.trim().to_owned()}",
+                  )
+                  break
+                }
+              }
+            }
+          None => ()
+        }
+
+        match method_token {
+          Some(token) => {
+            let mut found_token = false
+            let mut found_contract_for_file = false
+            let mut first_ln = 0
+            for ln_zero, txt in ref_lines {
+              let ln = ln_zero + 1
+              if has_word_call(txt, token, true) {
+                if !found_token {
+                  first_ln = ln
+                }
+                found_token = true
+                if !method_files.contains(rel) {
+                  method_files.push(rel)
+                }
+                let end = if ln + 60 < ref_lines.length() {
+                  ln + 60
+                } else {
+                  ref_lines.length()
+                }
+                for cn = ln_zero; cn < end; cn = cn + 1 {
+                  let contract_line = ref_lines[cn]
+                  if contract_line.contains("throw ") ||
+                    contract_line.contains("assert ") {
+                    evidence.push(
+                      "\{rel}:\{cn + 1}:\{contract_line.trim().to_owned()}",
+                    )
+                    found_contract_for_file = true
+                    break
+                  }
+                }
+                if found_contract_for_file {
+                  break
+                }
+              }
+            }
+            if found_token && !found_contract_for_file {
+              evidence.push("\{rel}:\{first_ln}:method:\{token}")
+            }
+          }
+          None => ()
+        }
+      }
+
+      let has_contract = evidence
+        .iter()
+        .any(fn(e) { e.contains("throw ") || e.contains("assert ") })
+      let status = if message is Some(_) && matched_files.length() > 0 {
+        "message_matched_in_reference_file"
+      } else if method_files.length() > 0 && has_contract {
+        "method_mapped_with_contract_evidence"
+      } else if method_files.length() > 0 {
+        "method_mapped_check_contract"
+      } else if candidate_ref_paths.length() > 0 {
+        "file_mapped_but_no_direct_match"
+      } else {
+        "reference_file_not_found"
+      }
+
+      let candidate_rels : Array[String] = []
+      for p in line_candidates {
+        candidate_rels.push(rel_path(p, repo_root))
+      }
+
+      rows.push({
+        file: mbt_rel,
+        line: line_no,
+        function: last_fn,
+        is_test: test_file,
+        line_text: line.trim().to_owned(),
+        message_literal: message,
+        candidate_ref_files: candidate_rels,
+        matched_ref_files: matched_files,
+        method_match_files: method_files,
+        method_token,
+        reference_evidence: evidence,
+        status,
+      })
+    }
+  }
+
+  rows
+}
+
+///|
+fn summarize(
+  rows : Array[AbortRow],
+) -> (Int32, Int32, Int32, Int32, Map[String, Int32]) {
+  let status_count : Map[String, Int32] = Map([])
+  let mut runtime = 0
+  let mut test_count = 0
+  let mut with_msg = 0
+  for row in rows {
+    let prev = status_count.get(row.status).unwrap_or(0)
+    status_count[row.status] = prev + 1
+    if row.is_test {
+      test_count = test_count + 1
+    } else {
+      runtime = runtime + 1
+    }
+    if row.message_literal is Some(_) {
+      with_msg = with_msg + 1
+    }
+  }
+  (rows.length(), runtime, test_count, with_msg, status_count)
+}
+
+///|
+fn string_array_to_json(items : Array[String]) -> Json {
+  let out : Array[Json] = []
+  for item in items {
+    out.push(Json::string(item))
+  }
+  Json::array(out)
+}
+
+///|
+fn opt_string_to_json(val : String?) -> Json {
+  match val {
+    Some(s) => Json::string(s)
+    None => Json::null()
+  }
+}
+
+///|
+fn summary_to_json(
+  total : Int32,
+  runtime : Int32,
+  test_count : Int32,
+  with_msg : Int32,
+  status_count : Map[String, Int32],
+) -> Json {
+  let sc : Map[String, Json] = Map([])
+  let keys : Array[String] = []
+  for k, _ in status_count {
+    keys.push(k)
+  }
+  keys.sort_by(String::lexical_compare)
+  for k in keys {
+    sc[k] = Json::number(status_count[k].to_double())
+  }
+  let obj : Map[String, Json] = Map([])
+  obj["total"] = Json::number(total.to_double())
+  obj["runtime"] = Json::number(runtime.to_double())
+  obj["test"] = Json::number(test_count.to_double())
+  obj["with_message_literal"] = Json::number(with_msg.to_double())
+  obj["status_count"] = Json::object(sc)
+  Json::object(obj)
+}
+
+///|
+fn row_to_json(row : AbortRow) -> Json {
+  let obj : Map[String, Json] = Map([])
+  obj["file"] = Json::string(row.file)
+  obj["line"] = Json::number(row.line.to_double())
+  obj["function"] = opt_string_to_json(row.function)
+  obj["is_test"] = Json::boolean(row.is_test)
+  obj["line_text"] = Json::string(row.line_text)
+  obj["message_literal"] = opt_string_to_json(row.message_literal)
+  obj["candidate_ref_files"] = string_array_to_json(row.candidate_ref_files)
+  obj["matched_ref_files"] = string_array_to_json(row.matched_ref_files)
+  obj["method_match_files"] = string_array_to_json(row.method_match_files)
+  obj["method_token"] = opt_string_to_json(row.method_token)
+  obj["reference_evidence"] = string_array_to_json(row.reference_evidence)
+  obj["status"] = Json::string(row.status)
+  Json::object(obj)
+}
+
+///|
+fn to_markdown(
+  rows : Array[AbortRow],
+  total : Int32,
+  runtime : Int32,
+  test_count : Int32,
+  with_msg : Int32,
+  status_count : Map[String, Int32],
+) -> String {
+  let lines : Array[String] = []
+  lines.push("# Abort Parity Audit")
+  lines.push("")
+  lines.push("## Summary")
+  lines.push("")
+  lines.push("- total: \{total}")
+  lines.push("- runtime: \{runtime}")
+  lines.push("- test: \{test_count}")
+  lines.push("- with_message_literal: \{with_msg}")
+  lines.push("- status_count:")
+  let keys : Array[String] = []
+  for k, _ in status_count {
+    keys.push(k)
+  }
+  keys.sort_by(String::lexical_compare)
+  for k in keys {
+    lines.push("  - \{k}: \{status_count[k]}")
+  }
+  lines.push("")
+  lines.push("## Rows")
+  lines.push("")
+  lines.push(
+    "| file | line | fn | status | message | candidate_ref_files | matched_ref_files |",
+  )
+  lines.push("|---|---:|---|---|---|---|---|")
+  for row in rows {
+    let msg = row.message_literal.unwrap_or("")
+    let fn_name = row.function.unwrap_or("")
+    let candidates = join_strings(row.candidate_ref_files, "<br>")
+    let matched = if row.matched_ref_files.length() > 0 {
+      join_strings(row.matched_ref_files, "<br>")
+    } else {
+      join_strings(row.method_match_files, "<br>")
+    }
+    lines.push(
+      "| \{row.file} | \{row.line} | \{fn_name} | \{row.status} | \{msg} | \{candidates} | \{matched} |",
+    )
+  }
+  lines.push("")
+  join_strings(lines, "\n")
+}
+
+///|
+async fn detect_repo_root() -> String {
+  let cwd = @env.current_dir().unwrap_or(".")
+  let mut cur = @path.Path(cwd).resolve()
+  for _ in 0..<10 {
+    let candidate = cur.join(@path.Path("moon.mod")).to_string()
+    if @fs.exists(candidate) {
+      return cur.to_string()
+    }
+    let parent = cur.dirname()
+    if parent == cur {
+      break
+    }
+    cur = parent
+  }
+  @path.Path(cwd).resolve().to_string()
+}
+
+///|
+fn resolve_against(base : String, raw : String) -> String raise {
+  let p = @path.Path(raw)
+  if p.is_absolute() {
+    p.normalize().to_string()
+  } else {
+    @path.Path(base).join(p).resolve().to_string()
+  }
+}
+
+///|
+fn print_help() -> Unit {
+  println(
+    "Usage: moon run scripts/audit_abort_parity.mbtx -- [options]\n\n" +
+    "Audit abort() call sites in src/ against elk-reference Java/Xtend/Xtext sources.\n\n" +
+    "Options:\n" +
+    "  --repo-root <path>  Repository root (default: auto-detect moon.mod)\n" +
+    "  --ref-root <path>   Reference repository path (default: <repo-root>/elk-reference)\n" +
+    "  --out-dir <path>    Output directory (default: <repo-root>/artifacts/abort_parity)\n" +
+    "  -h, --help          Show this help message",
+  )
+}
+
+///|
+fn split_long_option(arg : String) -> (String, String?) {
+  if arg.has_prefix("--") {
+    match arg.find("=") {
+      Some(eq) => (arg[0:eq].to_owned(), Some(arg[eq + 1:].to_owned()))
+      None => (arg, None)
+    }
+  } else {
+    (arg, None)
+  }
+}
+
+///|
+async fn require_opt_value(
+  args : Array[String],
+  idx : Int32,
+  inline_val : String?,
+  flag : String,
+) -> (String, Int32) {
+  match inline_val {
+    Some(v) => (v, idx + 1)
+    None =>
+      if idx + 1 < args.length() {
+        (args[idx + 1], idx + 2)
+      } else {
+        @stdio.stderr.text.write("Missing value for argument: \{flag}\n")
+        @env.exit(2)
+      }
+  }
+}
+
+///|
+fn main {
+  let args = @env.args()
+  let mut repo_root_arg : String? = None
+  let mut ref_root_arg : String? = None
+  let mut out_dir_arg : String? = None
+
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    let (flag, inline_val) = split_long_option(arg)
+    if (flag == "-h" || flag == "--help") && inline_val is None {
+      print_help()
+      return
+    } else if flag == "--repo-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      repo_root_arg = Some(val)
+      i = next_i
+    } else if flag == "--ref-root" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      ref_root_arg = Some(val)
+      i = next_i
+    } else if flag == "--out-dir" {
+      let (val, next_i) = require_opt_value(args, i, inline_val, flag)
+      out_dir_arg = Some(val)
+      i = next_i
+    } else {
+      @stdio.stderr.text.write("Unknown or incomplete argument: \{arg}\n")
+      @env.exit(2)
+    }
+  }
+
+  let repo_root = match repo_root_arg {
+    Some(r) => @path.Path(r).resolve().to_string()
+    None => detect_repo_root()
+  }
+  let ref_root = match ref_root_arg {
+    Some(r) => resolve_against(repo_root, r)
+    None => @path.Path(repo_root).join(@path.Path("elk-reference")).to_string()
+  }
+  let out_dir = match out_dir_arg {
+    Some(r) => resolve_against(repo_root, r)
+    None =>
+      @path.Path(repo_root)
+      .join(@path.Path("artifacts/abort_parity"))
+      .to_string()
+  }
+
+  @fs.mkdir(out_dir, recursive=true, allow_existing=true)
+
+  let rows = collect_abort_rows(repo_root, ref_root)
+  let (total, runtime, test_count, with_msg, status_count) = summarize(rows)
+  let summary_json = summary_to_json(
+    total, runtime, test_count, with_msg, status_count,
+  )
+
+  let rows_json : Array[Json] = []
+  for row in rows {
+    rows_json.push(row_to_json(row))
+  }
+  let report : Map[String, Json] = Map([])
+  report["summary"] = summary_json
+  report["rows"] = Json::array(rows_json)
+
+  let json_path = @path.Path(out_dir)
+    .join(@path.Path("abort_parity_report.json"))
+    .to_string()
+  let md_path = @path.Path(out_dir)
+    .join(@path.Path("abort_parity_report.md"))
+    .to_string()
+
+  @fs.write_text(
+    json_path,
+    Json::object(report).stringify(indent=2),
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(
+    md_path,
+    to_markdown(rows, total, runtime, test_count, with_msg, status_count),
+    create_mode=CreateOrTruncate,
+  )
+  println(summary_json.stringify())
+}
